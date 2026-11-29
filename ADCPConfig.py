@@ -51,7 +51,7 @@ from pydantic.dataclasses import dataclass
 import ExtendedDataClass
 
 if "BaseLog" in sys.modules:
-    from BaseLog import log_debug, log_error  # ty: ignore[unresolved-import]
+    from BaseLog import log_debug, log_error  # ty: ignore[import-not-found]
 else:
     from ADCPLog import log_debug, log_error
 

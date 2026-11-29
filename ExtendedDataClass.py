@@ -30,6 +30,7 @@
 """ExtendedDataClass.py - A dataclass base with dict-like access and frozen-attribute enforcement."""
 
 import typing
+from collections.abc import Generator
 from dataclasses import dataclass
 
 # Discussion here
@@ -125,7 +126,7 @@ class ExtendedDataClass:
         object.__setattr__(self, key, value)
 
     # Allows iteration over the data fields like a dictionary
-    def items(self) -> typing.Generator[tuple[typing.Any, typing.Any]]:
+    def items(self) -> Generator[tuple[typing.Any, typing.Any]]:
         """Iterates over this dataclass's fields like ``dict.items()``.
 
         Yields:
@@ -134,7 +135,7 @@ class ExtendedDataClass:
         for item in self.__dataclass_fields__:
             yield item, getattr(self, item)
 
-    def keys(self) -> typing.Generator[typing.Any]:
+    def keys(self) -> Generator[typing.Any]:
         """Iterates over this dataclass's field names like ``dict.keys()``.
 
         Yields:

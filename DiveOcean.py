@@ -30,9 +30,6 @@
 
 """Plots Ocean Velocity vs Depth."""
 
-# TODO: This can be removed as of python 3.11
-from __future__ import annotations
-
 import pathlib
 import typing
 
@@ -98,11 +95,11 @@ def plot_ocean_velocity(
         A tuple ``(figures, plot_files)`` -- empty lists if plotting was skipped
         or the required variables weren't available.
     """
-    ret_plots = []
-    ret_figs = []
+    ret_plots: list[pathlib.Path] = []
+    ret_figs: list[plotly.graph_objects.Figure] = []
 
     if "ad2cp_inv_glider_uocn" not in dive_nc_file.variables or not generate_plots:
-        return (ret_plots, ret_figs)
+        return (ret_figs, ret_plots)
 
     try:
         uocn_var = dive_nc_file.variables["ad2cp_inv_profile_uocn"]
@@ -119,10 +116,10 @@ def plot_ocean_velocity(
         depth = dive_nc_file.variables["ad2cp_inv_profile_depth"][:]
     except KeyError as e:
         log_warning(f"Could not find variable {str(e)} - skipping plot_ts")
-        return (ret_plots, ret_figs)
+        return (ret_figs, ret_plots)
     except Exception:
         log_info("Could not load nc varibles for plot_ts - skipping", "exc")
-        return (ret_plots, ret_figs)
+        return (ret_figs, ret_plots)
 
     fig = plotly.subplots.make_subplots(
         rows=1, cols=2, subplot_titles=("Eastward Ocean Velocity", "Northward Ocean Velocity")
@@ -297,8 +294,8 @@ def plot_ocean_velocity_3d(
         A tuple ``(figures, plot_files)`` -- empty lists if plotting was skipped
         or the required variables weren't available.
     """
-    ret_plots = []
-    ret_figs = []
+    ret_plots: list[pathlib.Path] = []
+    ret_figs: list[plotly.graph_objects.Figure] = []
 
     plot_name = "ocean_velocity_3d"
 
@@ -307,7 +304,7 @@ def plot_ocean_velocity_3d(
         or not generate_plots
         or not base_opts.enable_ocean_velocity_3d
     ):
-        return (ret_plots, ret_figs)
+        return (ret_figs, ret_plots)
 
     try:
         uocn_var = dive_nc_file.variables["ad2cp_inv_glider_uocn"]
@@ -336,10 +333,10 @@ def plot_ocean_velocity_3d(
         depth = dive_nc_file.variables["ad2cp_inv_glider_depth"]
     except KeyError as e:
         log_warning(f"Could not find variable {str(e)} - skipping {plot_name}")
-        return (ret_plots, ret_figs)
+        return (ret_figs, ret_plots)
     except Exception:
         log_info("Could not load nc varibles for plot_ts - skipping", "exc")
-        return (ret_plots, ret_figs)
+        return (ret_figs, ret_plots)
 
     glider_time_diff = np.hstack((0, np.diff(glider_time)))
 

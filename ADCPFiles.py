@@ -46,7 +46,7 @@ import ADCPUtils
 import ExtendedDataClass
 
 if "BaseLog" in sys.modules:
-    from BaseLog import log_error, log_warning  # ty: ignore[unresolved-import]
+    from BaseLog import log_error, log_warning  # ty: ignore[import-not-found]
 else:
     from ADCPLog import log_error, log_warning
 
@@ -549,8 +549,8 @@ class ADCPProfile(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
 
     z: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     UVocn: npt.NDArray[np.complex128] = field(default_factory=(lambda: np.empty(0, dtype=np.complex128)))
-    UVttw_solution: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
-    UVttw_model: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    UVttw_solution: npt.NDArray[np.complex128] = field(default_factory=(lambda: np.empty(0, dtype=np.complex128)))
+    UVttw_model: npt.NDArray[np.complex128] = field(default_factory=(lambda: np.empty(0, dtype=np.complex128)))
     time: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     UVerr: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     Wocn: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))

@@ -36,9 +36,9 @@ from collections.abc import Callable
 
 import pytest
 
-# Each test in a "mission_dir" under the testdata/XXXX directory - testdata/sg179_Guam_Oct19/mission_dir for example
-# Previous runs are removed and the contents of testdata/XXXX (no sub-directories) are copied to
-# testdata/XXXX/mission_dir
+# Each test runs in a mission_dir under pytest's tmp_path (tmp_path / "mission_dir"), never inside testdata/XXXX -
+# tests run in parallel (pytest-xdist) and a mission_dir in a shared fixture would be wiped by another worker.
+# The contents of testdata/XXXX (no sub-directories) are copied to the mission_dir.
 
 
 def run_mission(

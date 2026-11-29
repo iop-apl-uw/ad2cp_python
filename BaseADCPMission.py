@@ -161,9 +161,6 @@ def main(
         0 for success (although there may have been individual errors in
             file processing).
         Non-zero for critical problems.
-
-    Raises:
-        Any exceptions raised are considered critical errors and not expected.
     """
     # pylint: disable=unused-argument
     f_from_cli = False
@@ -260,7 +257,7 @@ def main(
             for var_name in vars_tmp:
                 vars_tmp[var_name] = ds.variables[var_meta[var_name].nc_varname][:].filled(fill_value=np.nan)
         except KeyError as e:
-            msg = (f"Could not load {e} from {ncf_name} - skipping",)
+            msg = f"Could not load {e} from {ncf_name} - skipping"
             if f_adcp_present:
                 log_info(msg, max_count=3)
             else:
@@ -328,6 +325,9 @@ def main(
     if not f_adcp_present:
         log_info("No ADCP found - finished processing")
         return 0
+    if depth_grid is None:
+        log_error("No ad2cp_inv_profile_depth in any ADCP dive file - no mission profile")
+        return 1
 
     mission_var_arrs = {}
     non_nans = []

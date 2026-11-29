@@ -165,6 +165,10 @@ jobs:
     - name: Check with ty
       run: uv run ty check --output-format=github
 
+    - name: Check docstrings with pydoclint
+      run: make doclint
+
     - name: Test with pytest
-      run: uv run pytest -rsx --cov --cov-report term-missing tests/
+      # Parallel across the runner's cores (pytest-xdist), same as `make test` and basestation3
+      run: uv run pytest -rsx -n auto --dist worksteal --cov --cov-report term-missing tests/
 

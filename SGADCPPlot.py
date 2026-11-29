@@ -384,12 +384,12 @@ def GeneratePlots(ncf_name: pathlib.Path, adcp_opts: argparse.Namespace) -> None
 def main(cmdline_args: list[str] = sys.argv[1:]) -> int:
     """Command line driver Seaglider ADCP plotting.
 
+    Args:
+        cmdline_args: Command line arguments (default: sys.argv[1:]).
+
     Returns:
         0 for success
         Non-zero for critical problems.
-
-    Raises:
-        Any exceptions raised are considered critical errors and not expected
     """
     # NOTE: Minimum options here - debug level and name for yaml config file
 

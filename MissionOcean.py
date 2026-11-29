@@ -30,9 +30,6 @@
 
 """Plots Ocean Velocity profiles."""
 
-# TODO: This can be removed as of python 3.11
-from __future__ import annotations
-
 import pathlib
 import sys
 import typing

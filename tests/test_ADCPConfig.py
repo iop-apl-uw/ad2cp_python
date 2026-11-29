@@ -102,7 +102,7 @@ def test_params_rejects_non_ndarray_time_limits():
 
 def test_params_post_init_leaves_valid_ndarray_time_limits_unchanged():
     arr = np.array([1, 2, 3], dtype=np.int32)
-    params = ADCPConfig.Params(time_limits=arr)
+    params = ADCPConfig.Params(time_limits=arr)  # ty: ignore[invalid-argument-type] - an int array is the test
     assert params.time_limits is arr
 
 

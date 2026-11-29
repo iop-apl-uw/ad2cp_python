@@ -115,7 +115,7 @@ files - one for a timeseries and a separate one for a grided product. Any subset
 # Output columns 
 
 The following tables map the internal code variables into the Seaglider per-dive netCDF file variables.  Further details 
-for each are available in the "Seaglider ADCP Processing" (Rainville et al. 2024) and the metadata associated with each varaible - see [Meta data definitions](var_meta.yml).
+for each are available in the "Seaglider ADCP Processing" (Rainville et al. 2024) and the metadata associated with each varaible - see [Meta data definitions](config/var_meta.yml).
 
 ## These are timeseries variables 
 | Description                                | Program variable   | per-dive netCDF variable(s)                      |

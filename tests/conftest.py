@@ -65,8 +65,6 @@ def _reset() -> None:
     ADCPLog.ADCPLogger.is_initialized = False
     ADCPLog.ADCPLogger.opts = None
     ADCPLog.ADCPLogger.log = None
-    ADCPLog.ADCPLogger.stringHandler = None
-    ADCPLog.ADCPLogger.stringBuffer = None
     ADCPLog.ADCPLogger.debug_enabled = False
     ADCPLog.ADCPLogger.info_enabled = False
 

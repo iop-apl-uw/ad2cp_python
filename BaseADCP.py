@@ -183,8 +183,7 @@ def init_extension(
             this extension's ``netcdf_metadata_adds``.
 
     Returns:
-        -1 - error in processing
-         0 - success
+        -1 for an error in processing, 0 for success.
     """
     # The only purpose of this function is to add metadata into the basestation's system to
     # allow MakeMissionTimeSeries and MakeMisionProfile to incorporte and act on the
@@ -209,6 +208,9 @@ def init_extension(
 
     if init_dict is None:
         log_error("No datafile supplied for init_extension - version mismatch?")
+        return -1
+    if base_opts is None:
+        log_error("No base_opts supplied for init_extension - version mismatch?")
         return -1
 
     var_meta = ADCPConfig.LoadVarMeta(base_opts.adcp_var_meta_file)
@@ -385,9 +387,6 @@ def main(
         0 for success (although there may have been individual errors in
             file processing).
         Non-zero for critical problems.
-
-    Raises:
-        Any exceptions raised are considered critical errors and not expected.
     """
     # pylint: disable=unused-argument
     if base_opts is None:
@@ -425,7 +424,7 @@ def main(
 
     # Read the config file
     param, weights = ADCPConfig.ProcessConfigFile(base_opts.adcp_config_file)
-    if not param:
+    if param is None or weights is None:
         return 1
 
     var_meta = ADCPConfig.LoadVarMeta(base_opts.adcp_var_meta_file)

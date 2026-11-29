@@ -1,14 +1,57 @@
 site_name: Seaglider ADCP
+repo_url: https://github.com/iop-apl-uw/ad2cp_python
+repo_name: iop-apl-uw/ad2cp_python
+edit_uri: ""
+
+# The site is generated at build time (mkdocs/gen_pages.py): the ReadMe as the front page, every
+# file under docs/ as the guide (docs/ itself is left as plain markdown/files for GitHub and on-disk
+# reading), and an API reference page per module. Same layout as basestation3's site.
+docs_dir: mkdocs
+exclude_docs: |
+  gen_pages.py
 
 theme:
-  name: "material"
+  name: material
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
 
 plugins:
-  - mkdocstrings
+  - search
+  - gen-files:
+      scripts:
+        - mkdocs/gen_pages.py
+  - literate-nav:
+      nav_file: SUMMARY.md
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [.]
+          options:
+            docstring_style: google
+            show_if_no_docstring: true
+            members_order: source
+            show_source: true
+            show_root_heading: true
+            heading_level: 1
 
-nav:
-  - index.md
-  - tutorials.md
-  - How-To Guides: how-to-guides.md
-  - reference.md
-  - explanation.md
+markdown_extensions:
+  - toc:
+      permalink: true
+  - tables
+  - fenced_code

@@ -42,7 +42,7 @@ import ADCPFiles
 import ADCPUtils
 
 if "BaseLog" in sys.modules:
-    from BaseLog import log_error, log_warning  # ty: ignore[unresolved-import]
+    from BaseLog import log_error, log_warning  # ty: ignore[import-not-found]
 else:
     from ADCPLog import log_error, log_warning
 
@@ -1116,13 +1116,13 @@ def Inverse(
         ),
     ]
     B_list = []
-    for ii in range(len(B_vars)):
-        if isinstance(B_vars[ii], list):
+    for b_var in B_vars:
+        if isinstance(b_var, list):
             continue
-        elif sp.sparse.issparse(B_vars[ii]):
-            B_list.append(np.squeeze(B_vars[ii].todense()))
+        elif isinstance(b_var, (sp.sparse.sparray, sp.sparse.spmatrix)):  # sp.sparse.issparse, but narrows
+            B_list.append(np.squeeze(b_var.todense()))
         else:
-            B_list.append(B_vars[ii])
+            B_list.append(b_var)
 
     A = sp.sparse.vstack(A_list).tocsr()
     B = np.hstack(B_list)

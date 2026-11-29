@@ -110,6 +110,21 @@ def test_get_logger_uninitialized_defensive_branch():
     assert result is ADCPLog.ADCPLogger.log
 
 
+def test_get_logger_without_log_raises():
+    # ADCPLogger.log cleared after construction - a named RuntimeError, not a bare assert (-O strips those)
+    logger = ADCPLog.ADCPLogger(_opts())
+    ADCPLog.ADCPLogger.log = None
+    with pytest.raises(RuntimeError, match=r"ADCPLogger\.log is not set"):
+        logger.getLogger()
+
+
+def test_set_handler_without_log_raises():
+    logger = ADCPLog.ADCPLogger(_opts())
+    ADCPLog.ADCPLogger.log = None
+    with pytest.raises(RuntimeError, match=r"ADCPLogger\.log is not set"):
+        logger.setHandler(logging.NullHandler(), None, False)
+
+
 def _log_caller_info_via_wrapper(s: str, loc: str) -> str:
     # Mimics the single log_XXXX() frame that normally sits between a real
     # caller and __log_caller_info, matching the "__log_caller_info();

@@ -45,7 +45,7 @@ from numpy.typing import NDArray
 import ADCPConfig
 
 if "BaseLog" in sys.modules:
-    from BaseLog import log_critical, log_error, log_info, log_warning  # ty: ignore[unresolved-import]
+    from BaseLog import log_critical, log_error, log_info, log_warning  # ty: ignore[import-not-found]
 else:
     from ADCPLog import log_critical, log_error, log_info, log_warning
 

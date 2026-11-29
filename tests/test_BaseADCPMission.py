@@ -35,7 +35,7 @@ import testutils
 import xarray as xr
 
 
-def test_extension(caplog: pytest.LogCaptureFixture):
+def test_extension(caplog: pytest.LogCaptureFixture, tmp_path: pathlib.Path):
     """Tests directly invoking the extension to process and existing Seaglider netCDF file."""
     # A test like this could be run out of the adcp project in the sub-directory - trying for the direct load of
     # the BaseADCPMission extension and skipping if it doesn't load (ie. being run as a github workflow)
@@ -43,7 +43,8 @@ def test_extension(caplog: pytest.LogCaptureFixture):
     BaseADCPMission = pytest.importorskip("BaseADCPMission", reason="Not installed under basestation3")
 
     data_dir = pathlib.Path("testdata/sg171_EKAMSAT_Apr24_with_adcp")
-    mission_dir = data_dir.joinpath("mission_dir")
+    # Under tmp_path, not testdata/ - tests run in parallel (pytest-xdist)
+    mission_dir = tmp_path / "mission_dir"
 
     allowed_msgs = [""]
     cmd_line = [

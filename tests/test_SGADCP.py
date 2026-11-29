@@ -31,6 +31,7 @@ import pathlib
 import shutil
 from typing import Literal
 
+import h5py
 import netCDF4
 import pytest
 
@@ -151,6 +152,28 @@ def test_main_save_details_writes_hdf5_sidecar(tmp_path: pathlib.Path):
     result = SGADCP.main(["--mission_dir", str(mission_dir), "--save_details"])
     assert result == 0
     assert (mission_dir / "p2650001.hdf5").exists()
+
+
+def test_main_save_details_without_inverse_tmp_logs_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+):
+    # Inverse handing back no intermediates: the .hdf5 is still written, without the inverse_tmp group
+    real_inverse = SGADCP.ADCP.Inverse
+
+    def _no_tmp(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        D, profile, variables_for_plot, _ = real_inverse(*args, **kwargs)
+        return D, profile, variables_for_plot, None
+
+    monkeypatch.setattr(SGADCP.ADCP, "Inverse", _no_tmp)
+    mission_dir = _single_dive_mission(tmp_path)
+    result = SGADCP.main(["--mission_dir", str(mission_dir), "--save_details"])
+    assert result == 0
+    hdf5 = mission_dir / "p2650001.hdf5"
+    assert hdf5.exists()
+    with h5py.File(hdf5) as hdf:
+        assert "inverse_tmp" not in hdf
+        assert "profile" in hdf
+    assert "inverse_tmp not written" in caplog.text
 
 
 def test_main_output_open_failure_returns_1(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path):

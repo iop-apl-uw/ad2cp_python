@@ -65,12 +65,12 @@ def DEBUG_PDB_F() -> None:
 def main(cmdline_args: list[str] = sys.argv[1:]) -> int:
     """Command line driver Seaglider ADCP data processing.
 
+    Args:
+        cmdline_args: Command line arguments (default: sys.argv[1:]).
+
     Returns:
         0 for success
         Non-zero for critical problems.
-
-    Raises:
-        Any exceptions raised are considered critical errors and not expected
     """
     # NOTE: Minimum options here - debug level and name for yaml config file
 
@@ -94,7 +94,7 @@ def main(cmdline_args: list[str] = sys.argv[1:]) -> int:
 
     # Read the config file
     param, weights = ADCPConfig.ProcessConfigFile(adcp_opts.adcp_config_file)
-    if not param or weights is None:
+    if param is None or weights is None:
         return 1
 
     # param.gz = (0:param.dz:1000)';
@@ -305,12 +305,15 @@ def main(cmdline_args: list[str] = sys.argv[1:]) -> int:
                 gps.save_to_hdf5("gps", hdf)
                 D.save_to_hdf5("D", hdf)
                 profile.save_to_hdf5("profile", hdf)
-                grp = hdf.create_group("inverse_tmp")
-                # inverse_tmp is the {} passed to ADCP.Inverse() above, guaranteed non-None here
-                # since we're inside the adcp_opts.save_details branch.
-                assert inverse_tmp is not None
-                for k, v in inverse_tmp.items():
-                    grp.create_dataset(k, data=v)
+                # inverse_tmp is the {} passed to ADCP.Inverse() above (save_details is set)
+                if inverse_tmp is None:
+                    log_error(
+                        f"No inverse intermediates returned - inverse_tmp not written to {output_details_filename}"
+                    )
+                else:
+                    grp = hdf.create_group("inverse_tmp")
+                    for k, v in inverse_tmp.items():
+                        grp.create_dataset(k, data=v)
 
     # Output results
 

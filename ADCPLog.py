@@ -54,9 +54,6 @@ class ADCPLogger:
     is_initialized = False
     opts: argparse.Namespace | None = None  # whatever starting options
     log: logging.Logger | None = None  # the logger
-    # for transient string logging
-    stringHandler: logging.Handler | None = None
-    stringBuffer: str | None = None
     # Turns out that calling the logging calls is expensive
     # it always generates its own line info for a logging record before
     # finally handing it off to each handler
@@ -68,7 +65,12 @@ class ADCPLogger:
     debug_loc, info_loc, warning_loc, error_loc, critical_loc = _stack_options
 
     def __init__(self, opts: argparse.Namespace | None, include_time: bool = False) -> None:
-        """Initializes a logging.Logger object, according to options (opts)."""
+        """Initializes a logging.Logger object, according to options (opts).
+
+        Args:
+            opts: Command line options (``adcp_log``, ``debug``, ``verbose``); None for console-only defaults.
+            include_time: Prefix each log line with a timestamp.
+        """
         if not ADCPLogger.is_initialized:
             ADCPLogger.self = self
             ADCPLogger.opts = opts
@@ -77,7 +79,6 @@ class ADCPLogger:
 
             # create logger
             ADCPLogger.log = logging.getLogger(calling_module)
-            assert ADCPLogger.log is not None
             ADCPLogger.log.setLevel(logging.DEBUG)
 
             # create a file handler if log filename is specified in opts
@@ -96,7 +97,16 @@ class ADCPLogger:
             log_info(f"Process id = {os.getpid():d}")  # report our process id
 
     def setHandler(self, handle: logging.Handler, opts: argparse.Namespace | None, include_time: bool) -> None:
-        """Set a logging handle."""
+        """Set a logging handle.
+
+        Args:
+            handle: The handler to format and attach to the logger.
+            opts: Command line options (``debug``, ``verbose``) setting the levels; None leaves the defaults.
+            include_time: Prefix each log line with a timestamp.
+
+        Raises:
+            RuntimeError: ``ADCPLogger.log`` is not set (called outside ``__init__``, before any logger was created).
+        """
         if include_time:
             formatter = logging.Formatter("%(asctime)s: %(levelname)s: %(message)s", "%H:%M:%S %d %b %Y %Z")
         else:
@@ -118,7 +128,8 @@ class ADCPLogger:
             handle.setLevel(logging.WARNING)
 
         handle.setFormatter(formatter)
-        assert ADCPLogger.log is not None
+        if ADCPLogger.log is None:
+            raise RuntimeError("ADCPLogger.log is not set - ADCPLogger() was not created")
         ADCPLogger.log.addHandler(handle)
 
         logging.captureWarnings(True)
@@ -130,12 +141,16 @@ class ADCPLogger:
 
         Returns:
             The shared ``ADCPLogger.log`` logger instance.
+
+        Raises:
+            RuntimeError: ``ADCPLogger.log`` is not set (no ADCPLogger was created).
         """
         if not ADCPLogger.is_initialized:
             # error condition
             pass
 
-        assert ADCPLogger.log is not None
+        if ADCPLogger.log is None:
+            raise RuntimeError("ADCPLogger.log is not set - ADCPLogger() was not created")
         return ADCPLogger.log
 
 
