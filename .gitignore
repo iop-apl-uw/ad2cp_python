@@ -1,4 +1,5 @@
 .coverage
 .claude
-# mkdocs build output (make doc)
+# Documentation build output (make doc): the site, and the pages mkdocs/gen_pages.py generates
 site
+/docs_build/

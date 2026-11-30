@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Documentation site built with Zensical instead of MkDocs/Material, as in basestation3:
+  `mkdocs/gen_pages.py` writes the pages into `docs_build/` before the build (replacing the
+  mkdocs-gen-files plugin), and `make doc` / `make doc-serve` run it, then `zensical build` / `serve`.
+  The docs tools are a new `docs` extra.
+
+### Added
+
+- Docs workflow: publishes the site to GitHub Pages on every push to master.
+
 ## [0.0.2] - 2026-07-23
 
 ### Added
