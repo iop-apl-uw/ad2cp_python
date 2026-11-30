@@ -5,6 +5,9 @@ on the [Seaglider](https://iop.apl.washington.edu/seaglider.php) buoyancy driven
 autonomous underwater vehicles, developed at the University of Washington,
 maintained by the [IOP group at APL-UW](https://iop.apl.washington.edu/index.php)
 
+The documentation site - this ReadMe, the guides in `docs/` and the API reference - is at
+<https://iop-apl-uw.github.io/ad2cp_python/>.
+
 # Use of this code
 
 This code base can be run as part of the Seaglider basestation processing

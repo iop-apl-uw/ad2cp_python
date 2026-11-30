@@ -1,4 +1,5 @@
 site_name: Seaglider ADCP
+site_url: https://iop-apl-uw.github.io/ad2cp_python/
 repo_url: https://github.com/iop-apl-uw/ad2cp_python
 repo_name: iop-apl-uw/ad2cp_python
 edit_uri: ""
