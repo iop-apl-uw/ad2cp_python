@@ -50,6 +50,7 @@ import BaseOptsType
 import MakeDiveProfiles
 import Utils
 from BaseLog import BaseLogger, log_error, log_info
+from NcVarMeta import NcVarMeta
 
 import ADCP
 import ADCPConfig
@@ -144,10 +145,8 @@ def GenerateNewLatLons(
     return (np.array(lons), np.array(lats), np.array(times))
 
 
-def convert_to_base_meta(
-    var_meta_d: ADCPConfig.NCVarMeta, nc_info: tuple[str, ...], f_include: bool
-) -> tuple[bool, str, dict, tuple[str, ...]]:
-    """Converts an adcp var_meta entry to a basestation var_meta tuple.
+def convert_to_base_meta(var_meta_d: ADCPConfig.NCVarMeta, nc_info: tuple[str, ...], f_include: bool) -> NcVarMeta:
+    """Converts an adcp var_meta entry to the basestation's netCDF variable declaration.
 
     Args:
         var_meta_d: adcp netCDF variable metadata to convert.
@@ -156,19 +155,27 @@ def convert_to_base_meta(
             MakeMissionTimeSeries/MakeMissionProfile output.
 
     Returns:
-        A tuple ``(f_include, nc_type, attribs_d, nc_info)`` in the form expected
-        by the basestation's ``netcdf_metadata_adds`` dict.
+        The declaration, for the basestation's ``netcdf_metadata_adds`` dict. Optional
+        attributes that aren't set in var_meta.yml are left out.
     """
     attribs_d = {}
 
     for k, v in iter(var_meta_d.nc_attribs):
+        if v is None:
+            # An optional attribute that isn't set - netCDF4 can't write None
+            continue
         if k == "FillValue":
             attribs_d["_FillValue"] = v
         else:
             attribs_d[k] = v
 
     # MMT and MMP require the time vector to be marked as "included"
-    return (f_include, var_meta_d.nc_type, attribs_d, nc_info)
+    return NcVarMeta(
+        include_in_mission_profile=f_include,
+        nc_data_type=var_meta_d.nc_type,
+        attributes=attribs_d,
+        dims=nc_info,
+    )
 
 
 def init_extension(
@@ -230,16 +237,16 @@ def init_extension(
         #
         # Something like this could be added if an instrument variable were needed
         #
-        # "ad2cp_inv_glider": [
-        #     False,
-        #     "c",
-        #     {
+        # "ad2cp_inv_glider": NcVarMeta(
+        #     include_in_mission_profile=False,
+        #     nc_data_type="c",
+        #     attributes={
         #         # "long_name": "underway thermosalinograph",
         #         # "nodc_name": "thermosalinograph",
         #         # "make_model": "unpumped RBR Legato",
         #     },
-        #     BaseNetCDF.nc_scalar,
-        # ],  # always scalar
+        #     dims=BaseNetCDF.nc_scalar,
+        # ),  # always scalar
     }
     for var_name, f_include in ad2cp_vars.items():
         new_md = convert_to_base_meta(

@@ -13,10 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mkdocs/gen_pages.py` writes the pages into `docs_build/` before the build (replacing the
   mkdocs-gen-files plugin), and `make doc` / `make doc-serve` run it, then `zensical build` / `serve`.
   The docs tools are a new `docs` extra.
+- The basestation extension (`BaseADCP.py`) declares its netCDF variables as basestation3's `NcVarMeta`
+  instead of tuples. This needs a basestation3 that has `NcVarMeta.py`: update basestation3 first, or both
+  together.
 
 ### Added
 
 - Docs workflow: publishes the site to GitHub Pages on every push to master.
+
+### Fixed
+
+- Optional attributes not set in `var_meta.yml` are no longer handed to the basestation as None, which netCDF4
+  can't write (`ad2cp_inv_glider_wttw` has no `standard_name`).
 
 ## [0.0.2] - 2026-07-23
 

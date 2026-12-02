@@ -113,3 +113,26 @@ def test_extension_skips_dive_without_ctd_results(
     assert "skipping ADCP processing for this dive" in logged
     assert "Problem loading data" not in logged
     assert "Traceback" not in logged
+
+
+def test_convert_to_base_meta():
+    """The basestation gets a NcVarMeta per variable, without the optional attributes var_meta.yml doesn't set."""
+    BaseADCP = pytest.importorskip("BaseADCP", reason="Not installed under basestation3")
+
+    var_meta = BaseADCP.ADCPConfig.LoadVarMeta(pathlib.Path("config/var_meta.yml"))
+    entry = var_meta["inverse_glider_velocity_vertical"]
+    assert entry.nc_attribs.standard_name is None
+
+    meta = BaseADCP.convert_to_base_meta(entry, ("ad2cp_inv_glider_point_info",), False)
+
+    assert isinstance(meta, BaseADCP.NcVarMeta)
+    assert meta.include_in_mission_profile is False
+    assert meta.nc_data_type == "f"
+    assert meta.dims == ("ad2cp_inv_glider_point_info",)
+    assert meta.attributes == {
+        "_FillValue": -999.0,
+        "description": "Vertical glider velocity through the water",
+        "units": "m s-1",
+        "coverage_content_type": "physicalMeasurement",
+        "comments": "Output of ad2cp inverse processing of realtime data",
+    }
