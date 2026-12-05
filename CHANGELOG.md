@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The basestation programs BaseParquet, WholeMissionModel and CTDAdjustment, run on their own, now get the
+  `adcp_var_meta_file` option (in both BaseADCP and BaseADCPMission). Without it the extension's
+  `init_extension` logged a traceback and the `ad2cp_inv_glider_*` variables had no metadata, so BaseParquet
+  skipped them and left their parquet files out of date.
 - Optional attributes not set in `var_meta.yml` are no longer handed to the basestation as None, which netCDF4
   can't write (`ad2cp_inv_glider_wttw` has no `standard_name`).
 

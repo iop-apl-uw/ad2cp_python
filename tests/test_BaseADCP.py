@@ -28,6 +28,7 @@
 ## OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 import pathlib
+import re
 
 import numpy as np
 import pytest
@@ -136,3 +137,26 @@ def test_convert_to_base_meta():
         "coverage_content_type": "physicalMeasurement",
         "comments": "Output of ad2cp inverse processing of realtime data",
     }
+
+
+@pytest.mark.parametrize("extension", ["BaseADCP", "BaseADCPMission"])
+def test_var_meta_file_option_covers_init_extension_programs(extension: str):
+    """Every basestation program that runs the extensions' init_extension gets adcp_var_meta_file.
+
+    BaseADCP.init_extension reads it, so a program missing from the option's group logged a traceback and left
+    the ad2cp_inv variables without metadata (BaseParquet skipped them). Both extensions define the option and
+    BaseOpts keeps the definition loaded last, so both lists must cover every program.
+    """
+    module = pytest.importorskip(extension, reason="Not installed under basestation3")
+    BaseOpts = pytest.importorskip("BaseOpts", reason="Not installed under basestation3")
+
+    basestation_dir = pathlib.Path(BaseOpts.__file__).parent
+    programs = {
+        p.stem
+        for p in basestation_dir.glob("*.py")
+        if re.search(r"process_extensions\(\s*\(\s*\"init_extension\",", p.read_text())
+    }
+    assert {"Base", "Reprocess", "BaseParquet"} <= programs  # the scan finds the callers
+
+    group = module.load_additional_arguments()[2]["adcp_var_meta_file"].group
+    assert programs - group == set()
