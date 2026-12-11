@@ -201,3 +201,19 @@ def test_merge_dict_conflict_raises_without_override():
     b = {"a": 2}
     with pytest.raises(Exception, match="Conflict at a"):
         ADCPConfig.MergeDict(a, b)
+
+
+def test_sample_config_is_the_defaults() -> None:
+    """docs/sg000.yml documents every parameter "with their default values": it must load and match the code.
+
+    Regression: it had ``sg:`` (the field is ``sg_id``), so it failed validation, and its weights
+    predated 00f1f0f's update to the latest MATLAB values.
+    """
+    sample = pathlib.Path(__file__).resolve().parent.parent / "docs" / "sg000.yml"
+    param, weights = ADCPConfig.ProcessConfigFile(sample)
+    assert param is not None
+    assert weights is not None
+    defaults = ADCPConfig.Params()
+    for name in defaults.__dataclass_fields__:
+        np.testing.assert_array_equal(getattr(param, name), getattr(defaults, name), err_msg=name)
+    assert weights == ADCPConfig.Weights()
