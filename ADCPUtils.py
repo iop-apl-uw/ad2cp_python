@@ -162,53 +162,6 @@ def open_netcdf_file(
     return ds
 
 
-def intnan(y: NDArray[np.float64]) -> NDArray[np.float64] | None:
-    """Interpolates over NaNs.
-
-    Leading and trailing NaNs are replaced with the first/last non-nan value.
-    Works on one dimensional items only.
-
-    Args:
-        y: Array to interpolate over, updated in place.
-
-    Returns:
-        ``y``, with interior NaNs interpolated over, or None if ``y`` has no
-        non-NaN values to interpolate from.
-    """
-    sz = y.size
-    good_mask = np.logical_not(np.isnan(y))
-    i_good = np.squeeze(np.nonzero(good_mask))
-    if i_good.size == 0:
-        log_error("No good points - cannot interpolate over nans")
-        return None
-    # Fill in the tails
-    y[0 : np.min(i_good)] = y[np.min(i_good)]
-    y[np.max(i_good) + 1 :] = y[np.max(i_good)]
-    # Regen mask now that the tails are filled in
-    good_mask = np.logical_not(np.isnan(y))
-    i_good = np.nonzero(good_mask)
-    t = np.arange(sz)
-    f = scipy.interpolate.interp1d(
-        t[good_mask],
-        y[good_mask],
-        # bounds_error=False,
-        # fill_value="extrapolate",
-    )
-    y[np.logical_not(good_mask)] = f(t[np.logical_not(good_mask)])
-    return y
-
-
-# function dx = lon_to_m(dlon, alat)
-# % dx = lon_to_m(dlon, alat)
-# % dx   = longitude difference in meters
-# % dlon = longitude difference in degrees
-# % alat = average latitude between the two fixes
-
-# rlat = alat * pi/180;
-# p = 111415.13 * cos(rlat) - 94.55 * cos(3 * rlat);
-# dx = dlon .* p;
-
-
 def lon_to_m(dlon: NDArray[np.float64], alat: np.float64) -> NDArray[np.float64]:
     """Converts a longitude difference to a distance in meters.
 

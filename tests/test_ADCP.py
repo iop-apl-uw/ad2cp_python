@@ -99,6 +99,35 @@ def test_clean_adcp_scales_velocities_by_sound_speed_ratio():
     assert result.Svel == adcp_svel
 
 
+def test_clean_adcp_sound_speed_gaps_filled_as_matlab():
+    # As ad2cp_matlab: interpolate in time over the glider's finite values only; ensembles outside them
+    # get the median of the rest (Python used to interpolate by ensemble index and copy the end values)
+    adcp_realtime, glider, gps, param = _load_raw()
+    adcp_svel = float(adcp_realtime.Svel)
+    t0, t1 = adcp_realtime.time[0], adcp_realtime.time[-1]
+    glider.sound_velocity = np.interp(glider.ctd_time, [t0, t1], [adcp_svel, adcp_svel * 1.02])
+    # No glider sound speed for the first and last tenth of the ADCP's time: those ensembles take the median
+    edge = (glider.ctd_time < t0 + 0.1 * (t1 - t0)) | (glider.ctd_time > t1 - 0.1 * (t1 - t0))
+    glider.sound_velocity[edge] = np.nan
+    glider.sound_velocity[len(glider.sound_velocity) // 2] = np.nan  # an interior gap: interpolated over in time
+    param.MAX_TILT = 0.0
+    param.WMAX_error = np.inf
+    param.UMAX = np.inf
+    param.sfc_blank = -np.inf
+    U0 = np.copy(adcp_realtime.U)[np.asarray(param.index_bins), :]
+
+    good = np.isfinite(glider.sound_velocity)
+    expected = np.interp(
+        adcp_realtime.time, glider.ctd_time[good], glider.sound_velocity[good], left=np.nan, right=np.nan
+    )
+    assert np.isnan(expected).any()
+    expected[np.isnan(expected)] = np.nanmedian(expected)
+
+    result = ADCP.CleanADCP(adcp_realtime, glider, param)
+    assert result is not None
+    np.testing.assert_allclose(result.U, U0 * expected / adcp_svel)
+
+
 def test_clean_adcp_all_nan_sound_velocity_returns_none(capsys: pytest.CaptureFixture[str]):
     adcp_realtime, glider, gps, param = _load_raw()
     glider.sound_velocity = np.full_like(glider.sound_velocity, np.nan)

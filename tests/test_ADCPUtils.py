@@ -93,11 +93,6 @@ def test_open_netcdf_file_open_failure_returns_none(tmp_path: pathlib.Path):
     assert ADCPUtils.open_netcdf_file(missing, mode="r") is None
 
 
-def test_intnan_all_nan_returns_none():
-    y = np.array([np.nan, np.nan, np.nan])
-    assert ADCPUtils.intnan(y) is None
-
-
 def test_it_sg_interp_ap_single_finite_point():
     x = np.array([1.0, np.nan, np.nan])
     y = np.array([1 + 2j, 3 + 4j, 5 + 6j])

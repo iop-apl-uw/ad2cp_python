@@ -100,25 +100,21 @@ def CleanADCP(
 
     # % fix soundspeed
     # if isfield(adcp,'Svel')
-    # Svel = interp1(glider.Mtime,glider.sound_velocity,adcp.Mtime);
-    # Svel = intnan(Svel);
-    # adcp.U = adcp.U.*(Svel./adcp.Svel);
-    # adcp.V = adcp.V.*(Svel./adcp.Svel);
-    # adcp.W = adcp.W.*(Svel./adcp.Svel);
+    #   ii = find(isfinite(glider.sound_velocity));
+    #   Svel = interp1(glider.time(ii),glider.sound_velocity(ii),adcp.time); Svel(isnan(Svel))=median(Svel,'omitnan');
+    #   adcp.U = adcp.U.*(Svel./adcp.Svel);
+    #   adcp.V = adcp.V.*(Svel./adcp.Svel);
+    #   adcp.W = adcp.W.*(Svel./adcp.Svel);
     # end
 
-    # Fix sound speed - using the gliders estimations
-    f = sp.interpolate.interp1d(
-        glider.ctd_time,
-        glider.sound_velocity,
-        bounds_error=False,
-        fill_value="extrapolate",
-    )
-    Svel = f(adcp.time)
-
-    if ADCPUtils.intnan(Svel) is None:
-        log_error("Failed interpolation of nans in sound velocity")
+    # Fix sound speed - using the glider's estimate, interpolated in time over its finite values. Ensembles
+    # outside the glider's data get the median of the rest.
+    good = np.isfinite(glider.sound_velocity)
+    if not good.any():
+        log_error("Failed interpolation of nans in sound velocity - the glider has no sound velocity")
         return None
+    Svel = np.interp(adcp.time, glider.ctd_time[good], glider.sound_velocity[good], left=np.nan, right=np.nan)
+    Svel[np.isnan(Svel)] = np.nanmedian(Svel)
 
     # Scale by the glider's sound speed over the ADCP's own (adcp.Svel, left as the instrument reported it)
     scale_v = Svel / adcp.Svel

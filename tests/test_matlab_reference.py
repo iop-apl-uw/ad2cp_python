@@ -37,14 +37,8 @@ FIXTURES = CompareToMat.list_fixtures()
 
 # Fixture stages known to differ from the reference, and why. Strict xfails: a fix that makes one match fails
 # its test until it comes off this list.
-_GAP_FILL = (
-    "sound-speed gaps: Python interpolates with intnan (by ensemble, nearest value at the ends); MATLAB "
-    "interpolates over the finite glider points in time and fills the ends with the median"
-)
 _INVERSE = "the inverse's own differences (mean vs median toff, the vertical-velocity constraint, ...) - see the plan"
 KNOWN_DIFFERENCES = {
-    ("sg219_SMODE1_d0275", "realtime_clean"): _GAP_FILL,
-    ("sg258_Shilshole_05Apr25_d0002", "realtime_clean"): _GAP_FILL,
     **{(fixture, "realtime_inverse"): _INVERSE for fixture in FIXTURES},
 }
 
