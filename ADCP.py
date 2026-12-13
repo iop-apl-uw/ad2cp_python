@@ -155,7 +155,7 @@ def CleanADCP(
     # adcp.U(mask) = NaN;
     # adcp.V(mask) = NaN;
     # adcp.W(mask) = NaN;
-    surf_mask = param.sfc_blank > adcp.Z
+    surf_mask = adcp.Z <= param.sfc_blank  # noqa: SIM300 - ruff takes adcp.Z for a constant
     for var_n in ["U", "V", "W"]:
         adcp[var_n][surf_mask] = np.nan
 

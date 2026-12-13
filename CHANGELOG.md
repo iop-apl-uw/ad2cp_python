@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Maximum-tilt mask: tests the AD2CP tilt factor (`TiltFactor_ad2cp`, pitch measured from the instrument's
     17.4 degree design pitch, now computed when loading) instead of `TiltFactor`. With the default `MAX_TILT`
     0.7 and no roll, ensembles are masked beyond about 63 degrees of pitch instead of about 46.
+  - Surface blank: bins at exactly `sfc_blank` are blanked too (`Z <= sfc_blank`, was `<`).
   - Inverse time grid: shifted by the median ensemble offset (was the mean), and it includes the end of
     the time limits when that lies on the grid (MATLAB's `a:dt:b`, `ADCPUtils.colon`).
   - Vertical inverse: ocean W is pulled toward the glider's dp/dt (`glider.W0`, now computed) minus the

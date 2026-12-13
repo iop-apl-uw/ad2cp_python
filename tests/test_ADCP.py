@@ -149,6 +149,34 @@ def test_clean_adcp_tilt_mask_tests_the_ad2cp_tilt_factor():
     assert t_masked not in result.time  # all-NaN ensembles are dropped
 
 
+def test_clean_adcp_surface_blank_includes_its_depth():
+    # As ad2cp_matlab: blank Z <= sfc_blank (Python had Z < sfc_blank). Set sfc_blank to a measured depth:
+    # that bin is blanked, deeper ones aren't.
+    def clean(sfc_blank: float) -> ADCPFiles.ADCPRealtimeData:
+        adcp_realtime, glider, gps, param = _load_raw()
+        param.MAX_TILT = 0.0
+        param.WMAX_error = np.inf
+        param.UMAX = np.inf
+        param.depth_max = np.inf
+        param.sfc_blank = sfc_blank
+        result = ADCP.CleanADCP(adcp_realtime, glider, param)
+        assert result is not None
+        return result
+
+    unblanked = clean(-np.inf)
+    good = np.isfinite(unblanked.U) & np.isfinite(unblanked.Z)
+    j = int(np.nanargmax(np.where(good, unblanked.Z, np.nan).max(axis=0)))  # the deepest-reaching ensemble
+    i = int(np.nanargmin(np.where(good[:, j], unblanked.Z[:, j], np.nan)))  # its shallowest good bin
+    depth = float(unblanked.Z[i, j])
+    blanked = clean(depth)
+    # Ensembles left with no good bins are dropped, so match by time
+    (k,) = np.nonzero(blanked.time == unblanked.time[j])[0]
+    assert np.isnan(blanked.U[i, k])
+    deeper = good[:, j] & (unblanked.Z[:, j] > depth)
+    assert deeper.any()
+    np.testing.assert_array_equal(blanked.U[deeper, k], unblanked.U[deeper, j])
+
+
 def test_clean_adcp_all_nan_sound_velocity_returns_none(capsys: pytest.CaptureFixture[str]):
     adcp_realtime, glider, gps, param = _load_raw()
     glider.sound_velocity = np.full_like(glider.sound_velocity, np.nan)
