@@ -159,23 +159,23 @@ def CleanADCP(
     for var_n in ["U", "V", "W"]:
         adcp[var_n][surf_mask] = np.nan
 
-    # % remove the bins deeper than the ADCP grid
-    # mask = (adcp.Z>max(param.gz));
+    # % DO NOT remove the bins deeper than the ADCP grid, but post a warning.
+    # mask = (adcp.Z>param.max_z);
     # if sum(mask(:))>0
-    #   fprintf(' ** ADCP data deeper than ocean grid: adjust param.gz ** \r')
+    #   fprintf(' ** ADCP data deeper than ocean grid: adjust param.max_z ** \r')
     #   fprintf(['   dive ',num2str(glider.dive,'%0.4i')])
     # end
-    # adcp.U(mask) = NaN;
-    # adcp.V(mask) = NaN;
-    # adcp.W(mask) = NaN;
-    depth_mask = adcp.Z > param.depth_max  # noqa: SIM300
-    if np.sum(depth_mask) > 0:
+    # % adcp.U(mask) = NaN;
+    # % adcp.V(mask) = NaN;
+    # % adcp.W(mask) = NaN;
+    # % adcp.Z(mask) = NaN;
+    # The inverse's grid reaches the deepest measurement, so the deep bins still go into the solution; only the
+    # output profile stops at depth_max.
+    if np.any(adcp.Z > param.depth_max):  # noqa: SIM300 - ruff takes adcp.Z for a constant
         log_warning(
-            f"ADCP data (max:{np.max(adcp.Z):.2f}) deeper than ocean grid "
+            f"ADCP data (max:{np.nanmax(adcp.Z):.2f}) deeper than ocean grid "
             + f"(max: {param.depth_max:.2f}) -  adjust param.depth_max"
         )
-    for var_n in ["U", "V", "W"]:
-        adcp[var_n][depth_mask] = np.nan
 
     # % Note the absolute value for tilt factor (for down-looking case).
     # if ~isfield(adcp,'TiltFactor_ad2cp')

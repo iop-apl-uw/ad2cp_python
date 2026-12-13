@@ -185,12 +185,22 @@ def test_clean_adcp_all_nan_sound_velocity_returns_none(capsys: pytest.CaptureFi
     assert "Failed interpolation of nans in sound velocity" in capsys.readouterr().err
 
 
-def test_clean_adcp_warns_when_deeper_than_depth_max(capsys: pytest.CaptureFixture[str]):
-    adcp_realtime, glider, gps, param = _load_raw()
-    param.depth_max = 0.0
-    result = ADCP.CleanADCP(adcp_realtime, glider, param)
-    assert result is not None
+def test_clean_adcp_warns_when_deeper_than_depth_max_but_keeps_the_data(capsys: pytest.CaptureFixture[str]):
+    # As ad2cp_matlab (since 2024f): data deeper than depth_max is only warned about, not removed
+    def clean(depth_max: float) -> ADCPFiles.ADCPRealtimeData:
+        adcp_realtime, glider, gps, param = _load_raw()
+        param.depth_max = depth_max
+        result = ADCP.CleanADCP(adcp_realtime, glider, param)
+        assert result is not None
+        return result
+
+    unlimited = clean(np.inf)
+    assert "deeper than ocean grid" not in capsys.readouterr().err
+    limited = clean(0.0)
     assert "deeper than ocean grid" in capsys.readouterr().err
+    assert (unlimited.Z > 0.0)[np.isfinite(unlimited.U)].any()
+    for var_n in ["U", "V", "W"]:
+        np.testing.assert_array_equal(limited[var_n], unlimited[var_n])
 
 
 def test_inverse_populates_inverse_tmp_debug_dict():
