@@ -35,12 +35,17 @@ import CompareToMat
 
 FIXTURES = CompareToMat.list_fixtures()
 
-# Stages known to differ from the reference, and why. Strict xfails: a fix that makes a stage match fails
-# its test until the stage comes off this list.
+# Fixture stages known to differ from the reference, and why. Strict xfails: a fix that makes one match fails
+# its test until it comes off this list.
+_GAP_FILL = (
+    "sound-speed gaps: Python interpolates with intnan (by ensemble, nearest value at the ends); MATLAB "
+    "interpolates over the finite glider points in time and fills the ends with the median"
+)
+_INVERSE = "the inverse's own differences (mean vs median toff, the vertical-velocity constraint, ...) - see the plan"
 KNOWN_DIFFERENCES = {
-    "realtime_clean": "CleanADCP never applies the sound-speed correction (Svel is overwritten before the ratio)",
-    "realtime_inverse": "follows from realtime_clean; the inverse's own differences (mean vs median toff, ...) "
-    "are listed in the ad2cp raw processing plan",
+    ("sg219_SMODE1_d0275", "realtime_clean"): _GAP_FILL,
+    ("sg258_Shilshole_05Apr25_d0002", "realtime_clean"): _GAP_FILL,
+    **{(fixture, "realtime_inverse"): _INVERSE for fixture in FIXTURES},
 }
 
 
@@ -56,8 +61,8 @@ def test_every_fixture_has_a_reference():
 @pytest.mark.parametrize("stage", CompareToMat.REALTIME_STAGES)
 @pytest.mark.parametrize("fixture", FIXTURES)
 def test_stage_matches_matlab(fixture: str, stage: str, request: pytest.FixtureRequest):
-    if stage in KNOWN_DIFFERENCES:
-        request.applymarker(pytest.mark.xfail(reason=KNOWN_DIFFERENCES[stage], strict=True))
+    if (fixture, stage) in KNOWN_DIFFERENCES:
+        request.applymarker(pytest.mark.xfail(reason=KNOWN_DIFFERENCES[fixture, stage], strict=True))
     report = _compare(fixture)
     assert stage in report, f"no {stage} reference for {fixture}"
     mismatches = report[stage]

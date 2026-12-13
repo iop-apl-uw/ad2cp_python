@@ -82,6 +82,23 @@ def test_clean_adcp_adcp_pressure_branch():
     assert "Z" in result
 
 
+def test_clean_adcp_scales_velocities_by_sound_speed_ratio():
+    # Regression: adcp.Svel was overwritten with the glider's sound speed before the ratio, so the
+    # correction was always 1. A glider sound speed 1% above the ADCP's must scale every velocity by 1.01.
+    adcp_realtime, glider, gps, param = _load_raw()
+    adcp_svel = float(adcp_realtime.Svel)
+    glider.sound_velocity = np.full_like(glider.sound_velocity, adcp_svel * 1.01)
+    param.MAX_TILT = 0.0  # keep every ensemble: only the scaling is under test
+    param.WMAX_error = np.inf
+    param.UMAX = np.inf
+    param.sfc_blank = -np.inf
+    U0 = np.copy(adcp_realtime.U)[np.asarray(param.index_bins), :]
+    result = ADCP.CleanADCP(adcp_realtime, glider, param)
+    assert result is not None
+    np.testing.assert_allclose(result.U, U0 * 1.01)
+    assert result.Svel == adcp_svel
+
+
 def test_clean_adcp_all_nan_sound_velocity_returns_none(capsys: pytest.CaptureFixture[str]):
     adcp_realtime, glider, gps, param = _load_raw()
     glider.sound_velocity = np.full_like(glider.sound_velocity, np.nan)

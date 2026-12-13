@@ -120,8 +120,7 @@ def CleanADCP(
         log_error("Failed interpolation of nans in sound velocity")
         return None
 
-    adcp.Svel = Svel
-
+    # Scale by the glider's sound speed over the ADCP's own (adcp.Svel, left as the instrument reported it)
     scale_v = Svel / adcp.Svel
     for var_n in ["U", "V", "W"]:
         adcp[var_n] *= scale_v
