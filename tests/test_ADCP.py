@@ -128,6 +128,27 @@ def test_clean_adcp_sound_speed_gaps_filled_as_matlab():
     np.testing.assert_allclose(result.U, U0 * expected / adcp_svel)
 
 
+def test_clean_adcp_tilt_mask_tests_the_ad2cp_tilt_factor():
+    # As ad2cp_matlab: the max-tilt mask tests TiltFactor_ad2cp (the AD2CP's beams are set for a 17.4 degree
+    # pitch), not TiltFactor. Give two mid-dive ensembles opposite answers under the two tests.
+    adcp_realtime, glider, gps, param = _load_raw()
+    param.MAX_TILT = 0.8
+    param.WMAX_error = np.inf
+    param.UMAX = np.inf
+    param.sfc_blank = -np.inf
+    param.depth_max = np.inf
+    mid = adcp_realtime.time.size // 2
+    kept, masked = mid, mid + 1
+    adcp_realtime.TiltFactor[kept], adcp_realtime.TiltFactor_ad2cp[kept] = -0.7, 0.95  # old test masked it
+    adcp_realtime.TiltFactor[masked], adcp_realtime.TiltFactor_ad2cp[masked] = -0.95, 0.7  # old test kept it
+    t_kept, t_masked = adcp_realtime.time[kept], adcp_realtime.time[masked]
+    result = ADCP.CleanADCP(adcp_realtime, glider, param)
+    assert result is not None
+    (i_kept,) = np.nonzero(result.time == t_kept)[0]
+    assert np.isfinite(result.U[:, i_kept]).any()
+    assert t_masked not in result.time  # all-NaN ensembles are dropped
+
+
 def test_clean_adcp_all_nan_sound_velocity_returns_none(capsys: pytest.CaptureFixture[str]):
     adcp_realtime, glider, gps, param = _load_raw()
     glider.sound_velocity = np.full_like(glider.sound_velocity, np.nan)

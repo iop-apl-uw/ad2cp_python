@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Sound-speed gaps: the glider's sound speed is interpolated in time over its finite values only;
     ensembles outside them take the median. Changes velocities next to gaps (sg219 dive 275: 7 of 342
     ensembles, one by about 2%).
+  - Maximum-tilt mask: tests the AD2CP tilt factor (`TiltFactor_ad2cp`, pitch measured from the instrument's
+    17.4 degree design pitch, now computed when loading) instead of `TiltFactor`. With the default `MAX_TILT`
+    0.7 and no roll, ensembles are masked beyond about 63 degrees of pitch instead of about 46.
   - Inverse time grid: shifted by the median ensemble offset (was the mean), and it includes the end of
     the time limits when that lies on the grid (MATLAB's `a:dt:b`, `ADCPUtils.colon`).
   - Vertical inverse: ocean W is pulled toward the glider's dp/dt (`glider.W0`, now computed) minus the

@@ -145,6 +145,8 @@ class ADCPRealtimeData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
     Uz: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     # the Z component of (0,0,1) vector transformed
     TiltFactor: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    # Tilt factor for the AD2CP's beams, which are optimized for a pitch of 17.4 degrees (the max tilt mask's test)
+    TiltFactor_ad2cp: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     # Ranges of each cell
     Range: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     # Depth - either from ADCP or from glider - switch dependent
@@ -222,6 +224,12 @@ class ADCPRealtimeData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
         self.TiltFactor = np.cos(np.pi * self.pitch / 180.0) * np.cos(np.pi * self.roll / 180)
         if not params.up_looking:
             self.TiltFactor *= -1.0
+        # AD2CP Tilt factor : Nortek ad2cp is optimized for pitch of 17.4 degrees (same sign up- or down-looking)
+        # adcp_realtime.TiltFactor_ad2cp =
+        #   cos(pi*(adcp_realtime.pitch-sign(adcp_realtime.pitch)*17.4)/180).*cos(pi*adcp_realtime.roll/180);
+        self.TiltFactor_ad2cp = np.cos(np.pi * (self.pitch - np.sign(self.pitch) * 17.4) / 180.0) * np.cos(
+            np.pi * self.roll / 180.0
+        )
         # adcp_realtime.Range = (1:size(adcp_realtime.U,1))'*adcp_realtime.cellSize/1000+adcp_realtime.blanking/100;
         self.Range = np.arange(1, np.shape(self.U)[0] + 1) * self.cellSize / 1000.0 + self.blanking / 100.0
 

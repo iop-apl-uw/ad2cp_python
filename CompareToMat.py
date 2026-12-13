@@ -313,6 +313,7 @@ STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
         _var("adcp_realtime.heading", lambda r: r.files.heading),
         _var("adcp_realtime.Range", lambda r: r.files.Range),
         _var("adcp_realtime.TiltFactor", lambda r: r.files.TiltFactor),
+        _var("adcp_realtime.TiltFactor_ad2cp", lambda r: r.files.TiltFactor_ad2cp),
         _var("adcp_realtime.Ux", lambda r: r.files.Ux),
         _var("adcp_realtime.Uy", lambda r: r.files.Uy),
         _var("adcp_realtime.Uz", lambda r: r.files.Uz),

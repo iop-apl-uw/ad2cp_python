@@ -177,14 +177,19 @@ def CleanADCP(
     for var_n in ["U", "V", "W"]:
         adcp[var_n][depth_mask] = np.nan
 
-    # MAX_TILT = 0.8;
-    # mask = adcp.TiltFactor<MAX_TILT;
+    # % Note the absolute value for tilt factor (for down-looking case).
+    # if ~isfield(adcp,'TiltFactor_ad2cp')
+    #   adcp.TiltFactor_ad2cp=adcp.TiltFactor; % ad2cp is optimized for pitch of 17.4, but assuming that all beams
+    #                                           % are oriented the same way is okay (0.95 TiltFactor)
+    # end
+    # mask = abs(adcp.TiltFactor_ad2cp)<param.MAX_TILT;
     # adcp.U(:,mask) = NaN;
     # adcp.V(:,mask) = NaN;
     # adcp.W(:,mask) = NaN;
 
-    # Maximum tilt
-    tilt_mask = np.abs(adcp.TiltFactor) < param.MAX_TILT
+    # Maximum tilt, against the AD2CP's own (17.4 degree) beam geometry. The loaders always set TiltFactor_ad2cp,
+    # so MATLAB's fallback to TiltFactor isn't needed.
+    tilt_mask = np.abs(adcp.TiltFactor_ad2cp) < param.MAX_TILT
     for var_n in ["U", "V", "W"]:
         adcp[var_n][:, tilt_mask] = np.nan
 
