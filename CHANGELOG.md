@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Realtime processing now matches GitHub ad2cp_matlab (iop-apl-uw/ad2cp_matlab 30b360a) on the three
+  fixture dives, stage by stage (load, clean, inverse). This changes `-adcp-realtime.nc` results:
+  - Sound-speed gaps: the glider's sound speed is interpolated in time over its finite values only;
+    ensembles outside them take the median. Changes velocities next to gaps (sg219 dive 275: 7 of 342
+    ensembles, one by about 2%).
+  - Inverse time grid: shifted by the median ensemble offset (was the mean), and it includes the end of
+    the time limits when that lies on the grid (MATLAB's `a:dt:b`, `ADCPUtils.colon`).
+  - Vertical inverse: ocean W is pulled toward the glider's dp/dt (`glider.W0`, now computed) minus the
+    flight model's vertical speed (MATLAB's `W_VERT_VEL` 0.5 constraint), and its smoothness rows take
+    GitHub MATLAB's weights. Vertical velocities change by up to a few cm/s.
+  - Both inverse solves run lsqr to convergence (tolerance 1e-15), reaching MATLAB's direct-solve answer;
+    the default (1e-8) left errors up to ~1e-4 m/s. A warning is logged if lsqr stops early.
+- Test coverage of the standalone modules is 100% and enforced (`fail_under`).
 - Documentation site built with Zensical instead of MkDocs/Material, as in basestation3:
   `mkdocs/gen_pages.py` writes the pages into `docs_build/` before the build (replacing the
   mkdocs-gen-files plugin), and `make doc` / `make doc-serve` run it, then `zensical build` / `serve`.
@@ -19,16 +32,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `CompareToMat.py` and `tools/matlab/make_reference.m` (`make matlab-ref`): golden `.mat` files from
+  ad2cp_matlab for three fixture dives (`testdata/matlab_ref`), and tests comparing the Python processing
+  with them stage by stage. MATLAB is needed only to regenerate the golden files.
 - Docs workflow: publishes the site to GitHub Pages on every push to master.
 
 ### Fixed
 
+- The sound-speed correction in CleanADCP was a no-op: the ADCP's own sound speed was overwritten with the
+  glider's before the ratio was taken, so velocities were never rescaled.
+- A scalar NaN is written to netCDF as the variable's FillValue (`CreateNCVar`); the NaN check never matched.
 - The basestation programs BaseParquet, WholeMissionModel and CTDAdjustment, run on their own, now get the
   `adcp_var_meta_file` option (in both BaseADCP and BaseADCPMission). Without it the extension's
   `init_extension` logged a traceback and the `ad2cp_inv_glider_*` variables had no metadata, so BaseParquet
   skipped them and left their parquet files out of date.
 - Optional attributes not set in `var_meta.yml` are no longer handed to the basestation as None, which netCDF4
   can't write (`ad2cp_inv_glider_wttw` has no `standard_name`).
+
+### Removed
+
+- `ADCPUtils.intnan`, no longer used.
 
 ## [0.0.2] - 2026-07-23
 

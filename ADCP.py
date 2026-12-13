@@ -269,6 +269,30 @@ def _dense_b_list(b_vars: list) -> list[np.ndarray]:
     return b_list
 
 
+# lsqr's stopping tolerances. MATLAB solves the inverse directly (A\B); lsqr's defaults (1e-8) stop it with errors
+# up to ~1e-4 m/s, while 1e-15 brings it to MATLAB's answer for a few more iterations (a few ms a dive).
+LSQR_TOL = 1e-15
+LSQR_CONLIM = 1e12
+
+
+def _solve(A: sp.sparse.csr_array, B: np.ndarray, which: str) -> np.ndarray:
+    """Solves the least-squares problem ``A @ M = B`` to MATLAB's direct answer, with lsqr run to convergence.
+
+    Args:
+        A: The weighted constraint matrix.
+        B: The weighted right-hand side.
+        which: Which inverse this is (for the log).
+
+    Returns:
+        The solution ``M``.
+    """
+    M, istop, itn = sp.sparse.linalg.lsqr(A, B, atol=LSQR_TOL, btol=LSQR_TOL, conlim=LSQR_CONLIM)[:3]
+    # istop 1/2: solved to the tolerances; 4/5: solved to machine precision. 3/6: condition limit; 7: iteration limit
+    if istop in (3, 6, 7):
+        log_warning(f"{which} inverse: lsqr stopped early (istop {istop}, {itn} iterations) - results less certain")
+    return M
+
+
 # Matches ad2cp_inverse6 from matlab code
 def Inverse(
     adcp: ADCPFiles.ADCPRealtimeData,
@@ -1060,8 +1084,7 @@ def Inverse(
 
     A = sp.sparse.vstack(A_list).tocsr()
     B = np.hstack(B_list)
-    lsqr_ret = sp.sparse.linalg.lsqr(A, B, show=False)
-    M = lsqr_ret[0]
+    M = _solve(A, B, "Horizontal")
 
     # UVttw = transpose(M(1:Nt)); % solved-for TTW component
     UVttw = M[:Nt]  # solved-for TTW component
@@ -1155,8 +1178,7 @@ def Inverse(
 
     A = sp.sparse.vstack(A_list).tocsr()
     B = np.hstack(B_list)
-    lsqr_ret = sp.sparse.linalg.lsqr(A, B, show=False)
-    M = lsqr_ret[0]
+    M = _solve(A, B, "Vertical")
 
     # % Glider speed through the water
     # D.Wttw_solution = transpose(M(1:Nt)); % solved-for TTW component

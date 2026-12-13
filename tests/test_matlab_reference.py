@@ -37,10 +37,7 @@ FIXTURES = CompareToMat.list_fixtures()
 
 # Fixture stages known to differ from the reference, and why. Strict xfails: a fix that makes one match fails
 # its test until it comes off this list.
-_INVERSE = "the lsqr stopping tolerance (MATLAB solves directly) - see the plan"
-KNOWN_DIFFERENCES = {
-    **{(fixture, "realtime_inverse"): _INVERSE for fixture in FIXTURES},
-}
+KNOWN_DIFFERENCES: dict[tuple[str, str], str] = {}
 
 
 @functools.cache
@@ -62,20 +59,3 @@ def test_stage_matches_matlab(fixture: str, stage: str, request: pytest.FixtureR
     mismatches = report[stage]
     assert not mismatches, "\n".join(str(m) for m in mismatches)
 
-
-@pytest.mark.parametrize("fixture", FIXTURES)
-def test_inverse_time_grid_matches_matlab(fixture: str):
-    # The regular time grid (end point, median ensemble offset) matches even while the rest of the inverse differs
-    mismatches = [m for m in _compare(fixture)["realtime_inverse"] if m.name == "variables_for_plots.D.time"]
-    assert not mismatches, "\n".join(str(m) for m in mismatches)
-
-
-_VERTICAL = ("variables_for_plots.D.Wttw_solution", "variables_for_plots.D.Wocn_solution", "ad2cp_inv.profile_wocn")
-
-
-@pytest.mark.parametrize("fixture", FIXTURES)
-def test_inverse_vertical_velocity_close_to_matlab(fixture: str):
-    # With MATLAB's W-toward-glider-dp/dt constraint, the vertical solution is left with only the solver's
-    # tolerance (it was off by up to 0.036 m/s without it)
-    worst = {m.name: m.max_abs for m in _compare(fixture)["realtime_inverse"] if m.name in _VERTICAL}
-    assert all(diff < 1e-4 for diff in worst.values()), worst

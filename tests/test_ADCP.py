@@ -201,3 +201,20 @@ def test_dense_b_list_drops_empty_and_densifies_sparse():
     result = ADCP._dense_b_list([dense, [], sparse_col])
     assert len(result) == 2
     np.testing.assert_array_equal(np.hstack(result), [1.0, 2.0, 3.0, 4.0])
+
+
+def test_solve_matches_a_direct_least_squares_solve():
+    rng = np.random.default_rng(0)
+    a = rng.standard_normal((40, 10))
+    b = rng.standard_normal(40)
+    m = ADCP._solve(sp.sparse.csr_array(a), b, "Test")
+    np.testing.assert_allclose(m, np.linalg.lstsq(a, b, rcond=None)[0], rtol=1e-12, atol=1e-14)
+
+
+def test_solve_warns_when_lsqr_stops_early(monkeypatch: pytest.MonkeyPatch):
+    warnings: list[str] = []
+    monkeypatch.setattr(ADCP, "log_warning", lambda msg, *args, **kwargs: warnings.append(msg))
+    monkeypatch.setattr(ADCP, "LSQR_CONLIM", 1.0)  # any real matrix exceeds it: istop 3
+    ADCP._solve(sp.sparse.csr_array(np.diag([1.0, 1e-3])), np.array([1.0, 1.0]), "Test")
+    assert len(warnings) == 1
+    assert "Test inverse: lsqr stopped early (istop 3" in warnings[0]
