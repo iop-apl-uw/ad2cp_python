@@ -79,73 +79,90 @@ def test_read_matlab_string_cell_excluded(tmp_path: pathlib.Path):
     assert result["str_cell"] == [False, False]
 
 
-def _build_synthetic_files(tmp_path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
-    """Builds a matching pair of (python_file, mat_file) HDF5 files.
-
-    Covers every variable pair CompareToMat.main() compares, so it can run end
-    to end without KeyErrors (main() has no per-pair error handling - a
-    missing key crashes the whole comparison loop).
-
-    Most pairs get identical trivial placeholder data (hits the "all_close"
-    branch); a handful are deliberately varied to exercise main()'s other
-    conditional branches (shape mismatch, complex real/imag field conversion).
-    """
-    default = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
-
-    py_data: dict[tuple[str, str], np.ndarray] = {}
-    mat_data: dict[tuple[str, str], np.ndarray] = {}
-    for _f_plot, py_grp, py_name, mat_grp, mat_name in CompareToMat.COMPARISON_VARS:
-        py_data.setdefault((py_grp, py_name), default)
-        mat_data.setdefault((mat_grp, mat_name), default)
-
-    # Shape mismatch, but broadcastable (mat side has size-1 trailing dim).
-    mat_data[("glider", "ctd_depth")] = np.array([2.0])
-    # Shape mismatch, NOT broadcastable.
-    mat_data[("glider", "Wmod")] = np.zeros((3, 4))
-    # Complex real/imag field conversion: python side complex, matlab side a
-    # compound (real, imag) record array - matches how MATLAB v7.3 actually
-    # stores complex data in HDF5.
-    py_data[("glider", "UV1")] = default.astype(np.complex128) + 1j * default
-    mat_uv1 = np.zeros(default.shape[0], dtype=_COMPLEX_FIELD_DTYPE)
-    mat_uv1["real"] = default
-    mat_uv1["imag"] = default * 0.5
-    mat_data[("glider", "UV1")] = mat_uv1
-    # The same conversion for a 2-D and a scalar complex variable
-    grid = np.arange(6.0).reshape(2, 3)
-    py_data[("D", "UV")] = grid + 1j * grid
-    mat_grid = np.zeros(grid.shape, dtype=_COMPLEX_FIELD_DTYPE)
-    mat_grid["real"] = grid
-    mat_grid["imag"] = grid
-    mat_data[("D", "UV")] = mat_grid.T  # stored column-major, as MATLAB writes it; read_matlab swaps back
-    py_data[("inverse_tmp", "d_adcp")] = np.array(1.0 + 2.0j)
-    mat_scalar = np.zeros((), dtype=_COMPLEX_FIELD_DTYPE)
-    mat_scalar["real"] = 1.0
-    mat_scalar["imag"] = 2.0
-    mat_data[("inverse_tmp", "d_adcp")] = mat_scalar
-    # A 3-D complex variable isn't converted: logged and skipped, the rest still compared
-    cube = np.ones((2, 2, 2))
-    py_data[("D", "Z")] = cube + 1j * cube
-    mat_data[("D", "Z")] = np.zeros(cube.shape, dtype=_COMPLEX_FIELD_DTYPE)
-
-    python_path = tmp_path / "python_output.hdf5"
-    with h5py.File(python_path, "w") as f:
-        for (grp, name), arr in py_data.items():
-            f.require_group(grp).create_dataset(name, data=arr)
-
-    mat_path = tmp_path / "matlab_output.mat"
-    with h5py.File(mat_path, "w") as f:
-        for (grp, name), arr in mat_data.items():
-            f.require_group(grp).create_dataset(name, data=arr)
-
-    return python_path, mat_path
+def test_mat_value_converts_complex_strings_and_squeezes():
+    cplx = np.zeros((1, 3), dtype=_COMPLEX_FIELD_DTYPE)
+    cplx["real"] = [1, 2, 3]
+    cplx["imag"] = [4, 5, 6]
+    np.testing.assert_array_equal(CompareToMat.mat_value(cplx), np.array([1 + 4j, 2 + 5j, 3 + 6j]))
+    assert CompareToMat.mat_value(np.array([[ord(c) for c in "abc"]], dtype=np.uint16)) == "abc"
+    assert CompareToMat.mat_value(np.array([[2.5]])).shape == ()
 
 
-def test_main_runs_full_comparison_without_raising(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]):
-    python_path, mat_path = _build_synthetic_files(tmp_path)
-    CompareToMat.main([str(mat_path), str(python_path)])
-    captured = capsys.readouterr()
-    # Most pairs are identical placeholders (all_close); the deliberately-varied
-    # ones should surface as NOT_CLOSE or shape-mismatch output.
-    assert "all_close" in captured.out
-    assert "NOT_CLOSE" in captured.out
-    assert "3-D complex not handled - skipping" in captured.err
+def test_mat_lookup_follows_dotted_path():
+    ref = {"glider": {"ctd_depth": np.array([[1.0], [2.0]])}}
+    np.testing.assert_array_equal(CompareToMat.mat_lookup(ref, "glider.ctd_depth"), [1.0, 2.0])
+    with pytest.raises(KeyError):
+        CompareToMat.mat_lookup(ref, "glider.missing")
+
+
+def test_compare_arrays_match_shape_values_and_nans():
+    assert CompareToMat.compare_arrays("x", [1.0, np.nan], [[1.0], [np.nan]]) is None
+    assert CompareToMat.compare_arrays("b", np.array([True, False]), np.array([1, 0], dtype=np.uint8)) is None
+
+    shape = CompareToMat.compare_arrays("x", [1.0, 2.0], [1.0, 2.0, 3.0])
+    assert shape is not None
+    assert "shape differs" in str(shape)
+
+    values = CompareToMat.compare_arrays("x", [1.0, 2.0, np.nan, 4.0], [1.0, 2.5, 3.0, np.nan])
+    assert values is not None
+    assert (values.count, values.total, values.nan_diffs) == (3, 4, 2)
+    assert values.max_abs == pytest.approx(0.5)
+    assert "3/4 values differ" in str(values)
+
+    all_nan = CompareToMat.compare_arrays("x", [np.nan], [1.0])
+    assert all_nan is not None
+    assert all_nan.max_abs == 0.0
+
+
+def test_compare_stage_reports_variables_missing_from_the_reference():
+    # A stage whose reference holds none of the variables: each is reported, nothing is run
+    mismatches = CompareToMat.compare_stage({}, None, "realtime_clean")  # ty: ignore[invalid-argument-type]
+    assert [m.reason for m in mismatches] == ["not in the reference"] * len(CompareToMat.STAGE_VARS["realtime_clean"])
+
+
+def test_run_realtime_unreadable_netcdf_raises(tmp_path: pathlib.Path):
+    bad = tmp_path / "p0010001.nc"
+    bad.write_text("not netcdf")
+    with pytest.raises(RuntimeError, match="Cannot open"):
+        CompareToMat.run_realtime(bad, *CompareToMat.settings_from_reference(_reference_settings()))
+
+
+def test_run_realtime_failed_clean_raises(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(CompareToMat.ADCP, "CleanADCP", lambda *args: None)
+    fixture = CompareToMat.list_fixtures()[0]
+    ref = CompareToMat.read_reference(fixture, "realtime_files")
+    with pytest.raises(RuntimeError, match="Cleaning failed"):
+        CompareToMat.run_realtime(CompareToMat.dive_netcdf(ref), *CompareToMat.settings_from_reference(ref))
+
+
+def _reference_settings() -> dict:
+    return CompareToMat.read_reference(CompareToMat.list_fixtures()[0], "realtime_files")
+
+
+def test_settings_from_reference_converts_index_bins_to_0_based():
+    param, weights = CompareToMat.settings_from_reference(_reference_settings())
+    np.testing.assert_array_equal(param.index_bins, np.arange(15))
+    assert param.depth_max == 1000.0
+    assert weights.W_OCN_DNUP == 10.0
+
+
+def test_settings_from_reference_unknown_weight_raises():
+    ref = _reference_settings()
+    ref["weights_in"] = {**ref["weights_in"], "W_NOT_A_WEIGHT": np.array([[1.0]])}
+    with pytest.raises(KeyError, match="W_NOT_A_WEIGHT"):
+        CompareToMat.settings_from_reference(ref)
+
+
+def test_main_reports_each_stage_and_fails_on_differences(capsys: pytest.CaptureFixture[str]):
+    fixture = CompareToMat.list_fixtures()[0]
+    assert CompareToMat.main([fixture]) == 1
+    out = capsys.readouterr().out
+    assert "realtime_files: matches" in out
+    assert "realtime_clean:" in out
+
+
+def test_main_all_fixtures_match_returns_0(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+    monkeypatch.setattr(CompareToMat, "compare_fixture", lambda *args: {"realtime_files": []})
+    monkeypatch.setattr(CompareToMat, "list_fixtures", lambda *args: ["a", "b"])
+    assert CompareToMat.main([]) == 0
+    assert capsys.readouterr().out.count("realtime_files: matches") == 2

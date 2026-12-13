@@ -25,40 +25,48 @@
 ## GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
 ## HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
 ## LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
-## OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-"""CompareToMat.py - Compares single dive output between matlab and python implimentations."""
+"""CompareToMat.py - Compares the Python ADCP processing with the MATLAB reference (ad2cp_matlab), stage by stage.
+
+The reference outputs are .mat files written by tools/matlab/make_reference.m (``make matlab-ref``): for each
+fixture dive, one file per processing stage, named ``<fixture>_<stage>.mat``. Each holds that stage's MATLAB
+structs plus ``ref_info`` (fixture, ad2cp_matlab commit), ``param_in`` and ``weights_in`` (the settings the
+reference ran with). This module runs the Python processing on the same dive with the same settings and
+compares the variables listed in ``STAGE_VARS``. tests/test_matlab_reference.py runs it for every fixture;
+the command line prints the comparison for ad hoc checks.
+"""
 
 import argparse
-import os
-import pdb
+import copy
+import dataclasses
+import pathlib
 import sys
-import time
-import traceback
-from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 import h5py
 import numpy as np
+import numpy.typing as npt
 
-# import plotly.express as px
-import ADCPOpts
-from ADCPLog import ADCPLogger, log_critical, log_error, log_warning
+import ADCP
+import ADCPConfig
+import ADCPFiles
+import ADCPRealtime
+import ADCPUtils
 
-DEBUG_PDB = False
+TESTDATA_DIR = pathlib.Path(__file__).parent / "testdata"
+REF_DIR = TESTDATA_DIR / "matlab_ref"
+
+# The realtime stages, in processing order. The raw stages (raw_nortek, raw_load, raw_clean, raw_inverse) are
+# in the reference files too; they are compared once the raw processing is ported.
+REALTIME_STAGES = ("realtime_files", "realtime_clean", "realtime_inverse")
+
+# Default tolerances: np.isclose(py, mat, rtol, atol) - pure arithmetic agrees to rounding
+RTOL = 1e-9
+ATOL = 1e-12
 
 
-def DEBUG_PDB_F() -> None:
-    """Enter the debugger on exceptions."""
-    if DEBUG_PDB:
-        _, __, traceb = sys.exc_info()
-        traceback.print_exc()
-        pdb.post_mortem(traceb)
-
-
-# From https://stackoverflow.com/questions/17316880/reading-v-7-3-mat-file-in-python
-# Loads matlab 7.3v files - handles the conversion from FORTRAN to C order
-def read_matlab(filename: Path) -> dict[str, Any]:
+def read_matlab(filename: pathlib.Path) -> dict[str, Any]:
     """Loads a matlab v7.3 (HDF5-based) .mat file into a nested dict.
 
     Args:
@@ -95,241 +103,377 @@ def read_matlab(filename: Path) -> dict[str, Any]:
         return conv()
 
 
-# (f_plot, py_grp, py_name, mat_grp, mat_name) tuples: each names one variable to compare
-# between the python and matlab output for a single dive. mat_grp is "adcp" for all
-# adcp_realtime-derived variables (matlab's ad2cp_inverse6 doesn't distinguish the
-# raw/realtime struct name the way the python port does).
-COMPARISON_VARS = (
-    (False, "adcp_realtime", "Z", "adcp", "Z"),
-    (False, "adcp_realtime", "Z0", "adcp", "Z0"),
-    (False, "adcp_realtime", "Svel", "adcp", "Svel"),
-    (False, "adcp_realtime", "U", "adcp", "U"),
-    (False, "gps", "XY", "gps", "XY"),
-    (False, "glider", "Wmod", "glider", "Wmod"),
-    (False, "glider", "UV1", "glider", "UV1"),
-    (False, "glider", "ctd_depth", "glider", "ctd_depth"),
-    (False, "glider", "ctd_time", "glider", "Mtime"),
-    (False, "D", "time", "D", "Mtime"),
-    (False, "D", "Z0", "D", "Z0"),
-    (False, "D", "UV", "D", "UV"),
-    (False, "D", "W", "D", "W"),
-    (False, "D", "Z", "D", "Z"),
-    (False, "D", "upcast", "D", "upcast"),
-    (False, "D", "UVttw_model", "D", "UVttw_model"),
-    (False, "D", "Wttw_model", "D", "Wttw_model"),
-    (False, "inverse_tmp", "d_adcp", "inverse_tmp", "d_adcp"),
-    (False, "inverse_tmp", "z", "inverse_tmp", "z"),
-    (False, "inverse_tmp", "TT", "inverse_tmp", "TT"),
-    (False, "inverse_tmp", "Z0", "inverse_tmp", "Z0"),
-    (False, "inverse_tmp", "upcast", "inverse_tmp", "upcast"),
-    (False, "inverse_tmp", "jprof", "inverse_tmp", "jprof"),
-    (False, "inverse_tmp", "Av", "inverse_tmp", "Av"),
-    (False, "inverse_tmp", "rz", "inverse_tmp", "rz"),
-    (False, "inverse_tmp", "iz", "inverse_tmp", "iz"),
-    (False, "inverse_tmp", "wz", "inverse_tmp", "wz"),
-    (False, "inverse_tmp", "AiM", "inverse_tmp", "AiM"),
-    (False, "inverse_tmp", "rrz", "inverse_tmp", "rrz"),
-    (False, "inverse_tmp", "iiz", "inverse_tmp", "iiz"),
-    (False, "inverse_tmp", "wwz", "inverse_tmp", "wwz"),
-    (False, "inverse_tmp", "Ai0", "inverse_tmp", "Ai0"),
-    (False, "inverse_tmp", "AiG", "inverse_tmp", "AiG"),
-    (False, "inverse_tmp", "G_adcp", "inverse_tmp", "G_adcp"),
-    (False, "inverse_tmp", "G_sfc", "inverse_tmp", "G_sfc"),
-    (False, "inverse_tmp", "d_sfc", "inverse_tmp", "d_sfc"),
-    (False, "inverse_tmp", "G_dac", "inverse_tmp", "G_dac"),
-    (False, "inverse_tmp", "d_dac", "inverse_tmp", "d_dac"),
-    (False, "inverse_tmp", "dd", "inverse_tmp", "dd"),
-    (False, "inverse_tmp", "Do", "inverse_tmp", "Do"),
-    (False, "inverse_tmp", "time1", "inverse_tmp", "time1"),
-    (False, "inverse_tmp", "time2", "inverse_tmp", "time2"),
-    (False, "inverse_tmp", "dd_dnup", "inverse_tmp", "dd_dnup"),
-    (False, "inverse_tmp", "Do2", "inverse_tmp", "Do2"),
-    (False, "inverse_tmp", "Dv", "inverse_tmp", "Dv"),
-    (False, "inverse_tmp", "G_model", "inverse_tmp", "G_model"),
-    (False, "inverse_tmp", "d_model", "inverse_tmp", "d_model"),
-    (False, "inverse_tmp", "G_deep", "inverse_tmp", "G_deep"),
-    (False, "inverse_tmp", "d_deep", "inverse_tmp", "d_deep"),
-    (True, "inverse_tmp", "UVttw", "inverse_tmp", "UVttw"),
-    (True, "inverse_tmp", "UVocn", "inverse_tmp", "UVocn"),
-    (False, "D", "UVocn_solution", "D", "UVocn_solution"),
-    (False, "D", "UVttw_solution", "D", "UVttw_solution"),
-    (False, "D", "UVveh_solution", "D", "UVveh_solution"),
-    (False, "D", "UVocn_adcp", "D", "UVocn_adcp"),
-    (False, "D", "UVerr", "D", "UVerr"),
-    (False, "D", "Wttw_solution", "D", "Wttw_solution"),
-    (False, "D", "Wocn_solution", "D", "Wocn_solution"),
-    (False, "profile", "UVocn", "profile", "UVocn"),
-    (False, "profile", "Wocn", "profile", "Wocn"),
-    (False, "profile", "UVttw_solution", "profile", "UVttw_solution"),
+def mat_value(value: Any) -> Any:  # noqa: ANN401 -- an ndarray, complex ndarray or str, from read_matlab's leaves
+    """Converts a leaf from read_matlab to the form the Python processing uses.
+
+    MATLAB stores complex arrays as a compound of real and imaginary parts, and char arrays as uint16
+    codes; both are converted. Numeric arrays are squeezed, as MATLAB has no 1-D arrays.
+
+    Args:
+        value: A leaf value from read_matlab.
+
+    Returns:
+        A complex ndarray, a str, or the squeezed ndarray.
+    """
+    arr = np.asarray(value)
+    if arr.dtype.names and "real" in arr.dtype.names and "imag" in arr.dtype.names:
+        return np.squeeze(arr["real"] + 1j * arr["imag"])
+    if arr.dtype == np.uint16:
+        return "".join(map(chr, arr.ravel()))
+    return np.squeeze(arr)
+
+
+def mat_lookup(ref: dict[str, Any], path: str) -> Any:  # noqa: ANN401 -- see mat_value
+    """Looks up a dotted path ("glider.ctd_depth") in a read_matlab result.
+
+    Args:
+        ref: The nested dict read_matlab returned.
+        path: Struct fields separated by dots.
+
+    Returns:
+        The leaf, converted by mat_value. A field missing from the reference raises KeyError.
+    """
+    node: Any = ref
+    for part in path.split("."):
+        node = node[part]
+    return mat_value(node)
+
+
+def read_reference(fixture: str, stage: str, ref_dir: pathlib.Path = REF_DIR) -> dict[str, Any]:
+    """Reads one reference file.
+
+    Args:
+        fixture: The fixture label, as make_reference.m names it (sg219_SMODE1_d0275).
+        stage: The stage name.
+        ref_dir: Directory holding the reference files.
+
+    Returns:
+        The file's contents, as read_matlab returns them.
+    """
+    return read_matlab(ref_dir / f"{fixture}_{stage}.mat")
+
+
+def list_fixtures(ref_dir: pathlib.Path = REF_DIR) -> list[str]:
+    """Lists the fixtures that have reference files.
+
+    Args:
+        ref_dir: Directory holding the reference files.
+
+    Returns:
+        The fixture labels, sorted.
+    """
+    return sorted(p.name.removesuffix("_realtime_files.mat") for p in ref_dir.glob("*_realtime_files.mat"))
+
+
+def settings_from_reference(ref: dict[str, Any]) -> tuple[ADCPConfig.Params, ADCPConfig.Weights]:
+    """Builds the Python settings matching the ones a reference ran with.
+
+    Args:
+        ref: A reference file's contents (any stage: each holds param_in and weights_in).
+
+    Returns:
+        The Params and Weights. MATLAB's index_bins are 1-based; the Python ones 0-based.
+
+    Raises:
+        KeyError: The reference has a weight the Python Weights don't.
+    """
+    p = {k: mat_value(v) for k, v in ref["param_in"].items()}
+    param = ADCPConfig.Params(
+        sg_id=int(p["sg"]),
+        dz=float(p["dz"]),
+        depth_max=float(p["max_z"]),
+        sfc_blank=float(p["sfc_blank"]),
+        index_bins=np.atleast_1d(p["index_bins"]).astype(int) - 1,
+        VEHICLE_MODEL=p["VEHICLE_MODEL"],
+        use_glider_pressure=bool(p["use_glider_pressure"]),
+        MAX_TILT=float(p["MAX_TILT"]),
+        WMAX_error=float(p["WMAX_error"]),
+        UMAX=float(p["UMAX"]),
+        up_looking=bool(p["UP_LOOKING"]),
+    )
+    weights = ADCPConfig.Weights()
+    for name, value in ref["weights_in"].items():
+        if not hasattr(weights, name):
+            raise KeyError(f"MATLAB weight {name} has no Python counterpart")
+        setattr(weights, name, float(mat_value(value)))
+    return param, weights
+
+
+def dive_netcdf(ref: dict[str, Any], testdata_dir: pathlib.Path = TESTDATA_DIR) -> pathlib.Path:
+    """Finds the dive netCDF file a reference was made from.
+
+    Args:
+        ref: The realtime_files reference (it holds glider.dive).
+        testdata_dir: The testdata directory the reference's input_dir is relative to.
+
+    Returns:
+        Path to the p<sg><dive>.nc file.
+    """
+    sg = int(mat_value(ref["param_in"]["sg"]))
+    dive = int(mat_value(ref["glider"]["dive"]))
+    return testdata_dir / mat_value(ref["ref_info"]["input_dir"]) / f"p{sg:03d}{dive:04d}.nc"
+
+
+@dataclasses.dataclass
+class PythonRealtime:
+    """The Python realtime processing's state after each stage, for comparison."""
+
+    glider: ADCPFiles.SGData
+    gps: ADCPFiles.GPSData
+    files: ADCPFiles.ADCPRealtimeData
+    clean: ADCPFiles.ADCPRealtimeData
+    D: ADCPFiles.ADCPInverseResults
+    profile: ADCPFiles.ADCPProfile
+
+
+def run_realtime(ncf_name: pathlib.Path, param: ADCPConfig.Params, weights: ADCPConfig.Weights) -> PythonRealtime:
+    """Runs the realtime processing on one dive as SGADCP does, keeping each stage's result.
+
+    Args:
+        ncf_name: The dive's netCDF file.
+        param: Processing parameters.
+        weights: Inverse weights.
+
+    Returns:
+        The state after loading (files), cleaning (clean) and the inverse (D, profile).
+
+    Raises:
+        RuntimeError: The file can't be opened or the cleaning fails.
+    """
+    ds = ADCPUtils.open_netcdf_file(ncf_name)
+    if ds is None:
+        raise RuntimeError(f"Cannot open {ncf_name}")
+    try:
+        glider, gps, adcp = ADCPFiles.ADCPReadSGNCF(ds, ncf_name, param)
+    finally:
+        ds.close()
+    param.time_limits = np.array((np.min(gps.log_gps_time), np.max(gps.log_gps_time)))
+    ADCPRealtime.TransformToInstrument(adcp, glider, param)
+    files = copy.deepcopy(adcp)
+    if ADCP.CleanADCP(adcp, glider, param) is None:
+        raise RuntimeError(f"Cleaning failed for {ncf_name}")
+    clean = copy.deepcopy(adcp)
+    D, profile, _, _ = ADCP.Inverse(adcp, gps, glider, weights, param, None)
+    return PythonRealtime(glider=glider, gps=gps, files=files, clean=clean, D=D, profile=profile)
+
+
+# A comparison: the MATLAB variable (dotted path in the stage's reference file), the Python value, and the
+# tolerances (rtol, atol) when the defaults don't fit
+type Accessor = Callable[[PythonRealtime], Any]
+
+
+@dataclasses.dataclass(frozen=True)
+class StageVar:
+    """One variable compared in a stage."""
+
+    mat_path: str
+    python: Accessor
+    rtol: float = RTOL
+    atol: float = ATOL
+
+
+def _var(mat_path: str, python: Accessor, rtol: float = RTOL, atol: float = ATOL) -> StageVar:
+    return StageVar(mat_path, python, rtol, atol)
+
+
+_D_VARS = (
+    "time",
+    "Z0",
+    "UV",
+    "W",
+    "Z",
+    "upcast",
+    "UVttw_model",
+    "Wttw_model",
+    "UVocn_solution",
+    "UVttw_solution",
+    "UVveh_solution",
+    "UVocn_adcp",
+    "UVerr",
+    "Wttw_solution",
+    "Wocn_solution",
 )
 
+STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
+    "realtime_files": (
+        _var("glider.ctd_depth", lambda r: r.glider.ctd_depth),
+        _var("glider.time", lambda r: r.glider.ctd_time),
+        _var("glider.latitude", lambda r: r.glider.latitude),
+        _var("glider.longitude", lambda r: r.glider.longitude),
+        _var("glider.sound_velocity", lambda r: r.glider.sound_velocity),
+        _var("glider.model_wttw", lambda r: r.glider.Wmod),
+        _var("glider.model_uttw", lambda r: np.real(r.glider.UV1)),
+        _var("glider.model_vttw", lambda r: np.imag(r.glider.UV1)),
+        _var("gps.time", lambda r: r.gps.log_gps_time),
+        _var("gps.XY", lambda r: r.gps.XY),
+        _var("adcp_realtime.time", lambda r: r.files.time),
+        _var("adcp_realtime.pitch", lambda r: r.files.pitch),
+        _var("adcp_realtime.roll", lambda r: r.files.roll),
+        _var("adcp_realtime.heading", lambda r: r.files.heading),
+        _var("adcp_realtime.Range", lambda r: r.files.Range),
+        _var("adcp_realtime.TiltFactor", lambda r: r.files.TiltFactor),
+        _var("adcp_realtime.Ux", lambda r: r.files.Ux),
+        _var("adcp_realtime.Uy", lambda r: r.files.Uy),
+        _var("adcp_realtime.Uz", lambda r: r.files.Uz),
+    ),
+    "realtime_clean": tuple(
+        _var(f"adcp_realtime.{name}", lambda r, name=name: getattr(r.clean, name))
+        for name in ("time", "Z0", "Z", "U0", "V0", "W0", "U", "V", "W")
+    ),
+    "realtime_inverse": (
+        *(_var(f"variables_for_plots.D.{name}", lambda r, name=name: getattr(r.D, name)) for name in _D_VARS),
+        _var("ad2cp_inv.profile_z", lambda r: r.profile.z),
+        _var("ad2cp_inv.profile_uocn", lambda r: np.real(r.profile.UVocn)),
+        _var("ad2cp_inv.profile_vocn", lambda r: np.imag(r.profile.UVocn)),
+        _var("ad2cp_inv.profile_wocn", lambda r: r.profile.Wocn),
+    ),
+}
 
-def main(cmdline_args: list[str] = sys.argv[1:]) -> None:
-    """Command line driver comparing matlab and python ADCP processing output for a single dive.
+
+@dataclasses.dataclass
+class Mismatch:
+    """A variable whose Python and MATLAB values differ beyond the tolerances."""
+
+    name: str
+    reason: str
+    count: int = 0
+    total: int = 0
+    max_abs: float = 0.0
+    nan_diffs: int = 0
+
+    def __str__(self) -> str:
+        """One line for a report.
+
+        Returns:
+            The variable's name and how it differs.
+        """
+        if self.reason != "values":
+            return f"{self.name}: {self.reason}"
+        return (
+            f"{self.name}: {self.count}/{self.total} values differ (max abs diff {self.max_abs:.3g}), "
+            f"{self.nan_diffs} NaN pattern differences"
+        )
+
+
+def compare_arrays(
+    name: str, python: npt.ArrayLike, matlab: npt.ArrayLike, rtol: float = RTOL, atol: float = ATOL
+) -> Mismatch | None:
+    """Compares a Python value with its MATLAB counterpart.
+
+    Both are squeezed first: MATLAB has no 1-D arrays, so a Python vector is a MATLAB row or column.
+    NaNs compare equal to NaNs; a NaN on one side only is a difference.
+
+    Args:
+        name: The variable's name, for the report.
+        python: The Python value.
+        matlab: The MATLAB value (from mat_lookup).
+        rtol: Relative tolerance (np.isclose).
+        atol: Absolute tolerance (np.isclose).
+
+    Returns:
+        None when they agree, otherwise what differs.
+    """
+    py = np.squeeze(np.asarray(python))
+    mat = np.squeeze(np.asarray(matlab))
+    if py.shape != mat.shape:
+        return Mismatch(name, f"shape differs (python {py.shape}, matlab {mat.shape})")
+    if py.dtype == np.bool_ or mat.dtype == np.bool_:
+        py = py.astype(np.float64)
+        mat = mat.astype(np.float64)
+    close = np.isclose(py, mat, rtol=rtol, atol=atol, equal_nan=True)
+    if close.all():
+        return None
+    py_nan = np.isnan(py)
+    mat_nan = np.isnan(mat)
+    both = ~py_nan & ~mat_nan
+    max_abs = float(np.max(np.abs(py[both] - mat[both]))) if both.any() else 0.0
+    return Mismatch(
+        name,
+        "values",
+        count=int(np.count_nonzero(~close)),
+        total=int(close.size),
+        max_abs=max_abs,
+        nan_diffs=int(np.count_nonzero(py_nan != mat_nan)),
+    )
+
+
+def compare_stage(ref: dict[str, Any], result: PythonRealtime, stage: str) -> list[Mismatch]:
+    """Compares one stage's variables.
+
+    Args:
+        ref: The stage's reference file contents.
+        result: The Python processing's state.
+        stage: The stage name (a key of STAGE_VARS).
+
+    Returns:
+        The variables that differ; empty when the stage matches.
+    """
+    mismatches = []
+    for var in STAGE_VARS[stage]:
+        try:
+            matlab = mat_lookup(ref, var.mat_path)
+        except KeyError:
+            mismatches.append(Mismatch(var.mat_path, "not in the reference"))
+            continue
+        mismatch = compare_arrays(var.mat_path, var.python(result), matlab, var.rtol, var.atol)
+        if mismatch is not None:
+            mismatches.append(mismatch)
+    return mismatches
+
+
+def compare_fixture(
+    fixture: str, ref_dir: pathlib.Path = REF_DIR, testdata_dir: pathlib.Path = TESTDATA_DIR
+) -> dict[str, list[Mismatch]]:
+    """Runs the Python realtime processing on a fixture dive and compares every realtime stage.
+
+    Args:
+        fixture: The fixture label.
+        ref_dir: Directory holding the reference files.
+        testdata_dir: The testdata directory holding the fixture's input files.
+
+    Returns:
+        For each realtime stage that has a reference file, the variables that differ.
+    """
+    files_ref = read_reference(fixture, "realtime_files", ref_dir)
+    param, weights = settings_from_reference(files_ref)
+    result = run_realtime(dive_netcdf(files_ref, testdata_dir), param, weights)
+    report = {}
+    for stage in REALTIME_STAGES:
+        if (ref_dir / f"{fixture}_{stage}.mat").exists():
+            ref = files_ref if stage == "realtime_files" else read_reference(fixture, stage, ref_dir)
+            report[stage] = compare_stage(ref, result, stage)
+    return report
+
+
+def main(cmdline_args: list[str] = sys.argv[1:]) -> int:
+    """Command line driver: compares the Python processing with the MATLAB reference for fixture dives.
 
     Args:
         cmdline_args: Command line arguments to parse.
+
+    Returns:
+        0 when every stage matches, 1 otherwise.
     """
-    ap = argparse.ArgumentParser(description=__doc__)
-
-    ap.add_argument("--verbose", default=False, action="store_true", help="enable verbose output")
-    ap.add_argument("--debug", default=False, action="store_true", help="enable debug output")
-    ap.add_argument("--debug_pdb", default=False, action="store_true", help="trap on exceptions")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ref_dir", type=pathlib.Path, default=REF_DIR, help="directory of the reference .mat files")
     ap.add_argument(
-        "--adcp_log",
-        help="Name of output logfile",
-        action=ADCPOpts.FullPathlibAction,
+        "--testdata_dir", type=pathlib.Path, default=TESTDATA_DIR, help="directory the fixture inputs are under"
     )
-    ap.add_argument("mat_file", help="Matlab file", action=ADCPOpts.FullPathlibAction)
-
-    ap.add_argument("python_file", help="Python hdf5 file", action=ADCPOpts.FullPathlibAction)
-
+    ap.add_argument("fixtures", nargs="*", help="fixture labels (default: every fixture in --ref_dir)")
     args = ap.parse_args(cmdline_args)
 
-    global DEBUG_PDB
-    DEBUG_PDB = args.debug_pdb
-
-    # Initialize log
-    ADCPLogger(args, include_time=True)
-
-    # "/Users/gbs/work/git/adcp_matlab/data_example/sg219_SMODE1/Processed_ADCP/sg219_SMODE1_Aug22_adcp_realtime.mat"
-    mat_file = read_matlab(args.mat_file)
-
-    python_file = h5py.File(args.python_file, "r")
-
-    # log_info(np.allclose(python_file["adcp_realtime"]["Z"],  mat_file["adcp_realtime"]["ZZ"]))
-    for f_plot, py_grp, py_name, mat_grp, mat_name in COMPARISON_VARS:  # noqa: B007
-        # py_var = python_file[py_grp][py_name]
-        py_var = np.squeeze(python_file[py_grp][py_name])
-        # Note: By applying np.squeeze here, matlab column vectors are converted to row.
-        # This has several effects:
-        # 1) Masks the differnt orientations between the python and matlab.  A possible downside.
-        # 2) Avoids some ammount of warnings for mismatched shapes, that are handled during implict
-        #    rebroadcasting inside the allclose and isclose calls
-        # 3) Main reason - a row python array that starts with np.nan, followed by values and matlab
-        #    column array that starts with np.nan, followed by values will fail np.allclose - something
-        #    in the broadcasting maybe, but didn't dig into it further.
-        mat_var = np.squeeze(mat_file[mat_grp][mat_name])
-        # mat_var = mat_file[mat_grp][mat_name]
-        py_shape = np.shape(py_var)
-        mat_shape = np.shape(mat_var)
-        # Convert any Mtime vars to unix epoch
-        if mat_name in ("Mtime", "TT", "time1", "time2"):
-            mat_var = (mat_var - 719529) * 86400
-        py_str = f"{py_grp}:{py_name}"
-        mat_str = f"{mat_grp}:{mat_name}"
-        name_str = f"Comparing Py:{py_str:<20} Ma:{mat_str:<20}"
-        if py_shape != mat_shape:
-            try:
-                _ = np.broadcast(py_var, mat_var)
-            except ValueError:
-                log_error(f"{name_str} shapes don't match ({py_shape}:{mat_shape} and NOT broadcastable")
-                continue
-            else:
-                log_warning(f"{name_str} shapes don't match ({py_shape}:{mat_shape}, but is broadcastable")
-        # Matlab complex is stored as separate real and imaginary
-        if py_var.dtype in (np.complex64, np.complex128) and mat_var.dtype != py_var.dtype:
-            mat_var = np.squeeze(mat_var)
-            tmp = np.zeros(np.shape(mat_var), dtype=py_var.dtype)
-            if len(np.shape(mat_var)) == 1:
-                for ii in range(np.shape(mat_var)[0]):
-                    # np.apply_along_axis(lambda x: x["real"] + 1j * x["imag"], 0, mat_var)
-                    tmp[ii] = mat_var[ii]["real"] + 1j * mat_var[ii]["imag"]
-                mat_var = tmp
-            else:
-                if len(np.shape(mat_var)) == 2:
-                    for ii in range(np.shape(mat_var)[0]):
-                        for jj in range(np.shape(mat_var)[1]):
-                            tmp[ii, jj] = mat_var[ii, jj]["real"] + 1j * mat_var[ii, jj]["imag"]
-                    mat_var = tmp
-                elif len(np.shape(mat_var)) == 0:
-                    mat_var = mat_var["real"] + 1j * mat_var["imag"]
-                else:
-                    log_error(f"{name_str} {len(np.shape(mat_var))}-D complex not handled - skipping")
-                    continue
-
-        # atol = 1.0
-        # while np.allclose(py_var, mat_var, equal_nan=True, atol=atol):
-        #     atol = atol / 10
-        #     if atol < 1e-10:
-        #         break
-        # if atol >= 1e-10:
-        #     # pdb.set_trace()
-        #     close = np.isclose(py_var, mat_var, equal_nan=True, atol=atol)
-        #     tot_pts = close.size
-        #     not_close_pts = np.count_nonzero(np.logical_not(close))
-        #     close_str = f"NOT_CLOSE atol:{atol:g} {not_close_pts}/{tot_pts}"
-        #     log_warning(f"{name_str} {close_str}")
-        #     # bad_pts = np.nonzero(np.logical_not(close))[0]
-        #     bad_pts = np.argwhere(np.logical_not(close))
-        #     log_debug("    index:py_var:mat_var")
-        #     if len(py_var.shape) == 1:
-        #         for ii in bad_pts:
-        #             log_debug(f"    [{ii}]:{py_var[ii]}:{mat_var[ii]}")
-        #     else:
-        #         for ii, jj in bad_pts:
-        #             log_debug(f"    [{ii},{jj}]:{py_var[ii,jj]}:{mat_var[ii,jj]}")
-        # else:
-        #     log_info(f"{name_str} all_close")
-
-        # log_debug(f"{np.shape(py_var)} {np.shape(mat_var)}")
-
-        # From the isclose docs - the test is:
-        # absolute(a - b) <= (atol + rtol * absolute(b))
-
-        rtol = 1.0
-        atol = 1e-08
-        not_close = {}
-        # nc_t = collections.namedtuple("nc_t", ("close_b", "close_i"))
-        while rtol >= 1e-05:
-            not_close[rtol] = np.logical_not(np.isclose(py_var, mat_var, equal_nan=True, rtol=rtol, atol=atol))
-            rtol /= 10
-        # pdb.set_trace()
-        tols = [x for x in not_close]
-        if np.count_nonzero(not_close[tols[-1]]):
-            # pdb.set_trace()
-            # close_str = f"NOT_CLOSE atol:{atol:g} {not_close_pts}/{tot_pts}"
-            max_val = np.nanmax(np.abs(py_var))
-            mean_val = np.nanmean(np.abs(py_var))
-            close_str = f"NOT_CLOSE max:{max_val:<2.3e} mean:{mean_val:<2.3e} tot:{not_close[tols[0]].size:<7d}"
-            accum = np.zeros(not_close[tols[-1]].shape, dtype=bool)
-            for tol in tols:
-                # pdb.set_trace()
-                bad_pts_b = np.logical_and(np.logical_not(accum), not_close[tol])
-                # bad_pts = np.argwhere(bad_pts_b)
-                # log_debug("    index:py_var:mat_var")
-                # if len(py_var.shape) == 1:
-                #     for ii in bad_pts:
-                #         log_debug(f"    [{ii}]:{py_var[ii]}:{mat_var[ii]}")
-                # else:
-                #     for ii, jj in bad_pts:
-                #         log_debug(f"    [{ii},{jj}]:{py_var[ii,jj]}:{mat_var[ii,jj]}")
-                nc_count = np.count_nonzero(bad_pts_b)
-                accum = np.logical_or(accum, not_close[tol])
-                close_str += f" {tol:>1.0e}:{nc_count:<5}"
-
-            # log_warning(f"{name_str} {close_str}")
-            print(f"{name_str} {close_str}")
-            # Not yet working - need to handle complex
-            # if f_plot:
-            #    fig = px.scatter(x=py_var)
-            #    fig.add_scatter(x=mat_var)
-            #    fig.show()
-
-        else:
-            # log_info(f"{name_str} all_close rtol:{rtol:g}")
-            print(f"{name_str} all_close rtol:{rtol:g}")
+    fixtures = args.fixtures or list_fixtures(args.ref_dir)
+    ret_val = 0
+    for fixture in fixtures:
+        print(fixture)
+        for stage, mismatches in compare_fixture(fixture, args.ref_dir, args.testdata_dir).items():
+            print(f"  {stage}: {'matches' if not mismatches else f'{len(mismatches)} variable(s) differ'}")
+            for mismatch in mismatches:
+                print(f"    {mismatch}")
+            if mismatches:
+                ret_val = 1
+    return ret_val
 
 
 if __name__ == "__main__":
-    # Force to be in UTC
-    os.environ["TZ"] = "UTC"
-    time.tzset()
-    ret_val = 1
-    try:
-        ret_val = main()
-    except Exception:
-        DEBUG_PDB_F()
-        log_critical("Unhandled exception in main -- exiting", "exc")
-
-    sys.exit(ret_val)
+    sys.exit(main())
