@@ -39,8 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `CompareToMat.py` and `tools/matlab/make_reference.m` (`make matlab-ref`): golden `.mat` files from
-  ad2cp_matlab for three fixture dives (`testdata/matlab_ref`), and tests comparing the Python processing
-  with them stage by stage. MATLAB is needed only to regenerate the golden files.
+  ad2cp_matlab for seven fixture dives (`testdata/matlab_ref`), and tests comparing the Python processing
+  with them stage by stage. MATLAB is needed only to regenerate the golden files; `make matlab-ref ONLY=...`
+  regenerates just the named fixtures. The fixtures span 2021-2026, up- and down-looking, from several
+  groups' missions; five also hold the raw SD-card `ad2cp.dao` files and raw-stage references.
 - Docs workflow: publishes the site to GitHub Pages on every push to master.
 
 ### Fixed

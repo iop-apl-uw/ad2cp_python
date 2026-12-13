@@ -39,8 +39,11 @@ testhtml:
 MATLAB ?= /Applications/MATLAB_R2023b.app/bin/matlab
 AD2CP_MATLAB ?= ../../ad2cp_matlab
 
+# ONLY: fixture labels to (re)make, e.g. make matlab-ref ONLY="sg219_SMODE1_d0275"; default all
+ONLY ?=
+comma := ,
 matlab-ref:
-	$(MATLAB) -batch "addpath('tools/matlab'); make_reference('$(abspath $(AD2CP_MATLAB))', '$(abspath testdata)')"
+	$(MATLAB) -batch "addpath('tools/matlab'); make_reference('$(abspath $(AD2CP_MATLAB))', '$(abspath testdata)'$(if $(ONLY),$(comma) {$(foreach f,$(ONLY),'$(f)' )}))"
 
 # Documentation site, as in basestation3: mkdocs/gen_pages.py writes the pages into docs_build/, then Zensical
 # builds site/ (it reads mkdocs.yml). doc-serve watches docs_build/ only - rerun make doc after editing docs/.

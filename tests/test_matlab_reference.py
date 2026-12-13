@@ -46,7 +46,7 @@ def _compare(fixture: str) -> dict[str, list[CompareToMat.Mismatch]]:
 
 
 def test_every_fixture_has_a_reference():
-    assert len(FIXTURES) == 3
+    assert len(FIXTURES) == 7
 
 
 @pytest.mark.parametrize("stage", CompareToMat.REALTIME_STAGES)
