@@ -246,3 +246,15 @@ def test_isosurface_no_crossing_returns_nan():
     temp = xr.DataArray(range(10), coords={"depth": range(10)})
     result = ADCPUtils.isoSurface(temp, 100.0, dim="depth")
     assert np.isnan(float(result))
+
+
+def test_create_nc_var_scalar_nan_written_as_fill_value(tmp_path: pathlib.Path):
+    # Regression: "inp_data == np.nan" is never true, so a scalar NaN went out as NaN, not the FillValue
+    var_meta = ADCPConfig.LoadVarMeta(pathlib.Path(ADCPUtils.__file__).parent / "config" / "var_meta.yml")
+    with netCDF4.Dataset(tmp_path / "out.nc", "w") as dso:
+        ADCPUtils.CreateNCVar(dso, var_meta, "dz", np.nan)
+    with netCDF4.Dataset(tmp_path / "out.nc", "r") as dsi:
+        var = dsi.variables[var_meta["dz"].nc_varname]
+        assert np.ma.is_masked(var[...])
+        var.set_auto_mask(False)
+        assert var[...] == var_meta["dz"].nc_attribs.FillValue

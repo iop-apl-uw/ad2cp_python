@@ -665,7 +665,8 @@ def CreateNCVar(
 
     # Check for scalar variables
     if np.ndim(inp_data) == 0:
-        if inp_data == np.nan:
+        # NaN never compares equal (inp_data == np.nan was always False), so test it
+        if np.issubdtype(np.asarray(inp_data).dtype, np.floating) and np.isnan(inp_data):
             inp_data = template[key_name].nc_attribs.FillValue
     elif not is_str:
         inp_data[np.isnan(inp_data)] = template[key_name].nc_attribs.FillValue
