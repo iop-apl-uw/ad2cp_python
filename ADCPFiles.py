@@ -503,6 +503,14 @@ class SGData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
             (90 - h) * np.pi / 180
         ) + 1j * np.sqrt(self[speed_var] ** 2 - self[vert_speed_var] ** 2) / 100 * np.sin((90 - h) * np.pi / 180)
 
+        # Vertical speed of the glider from dp/dt, centered and smoothed - as ad2cp_matlab_files:
+        # W0 = -(diff(glider.ctd_depth))./diff(glider.time);
+        # W0 = [W0(1) ; 0.5*(W0(1:end-1)+W0(2:end)) ; W0(end)];
+        # glider.W0 = conv2(W0,ones(3,1)/3,'same');
+        w0 = -np.diff(self.ctd_depth) / np.diff(self.ctd_time)
+        w0 = np.concatenate(([w0[0]], 0.5 * (w0[:-1] + w0[1:]), [w0[-1]]))
+        self.W0 = np.convolve(w0, np.ones(3) / 3, mode="same")
+
 
 # For full ADCP data sets
 @dataclass

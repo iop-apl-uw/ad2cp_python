@@ -1103,8 +1103,33 @@ def Inverse(
     # Gv_adcp = W_MEAS*[-Av, AiM-Av*Ai0];  % same as the horizontal velocity.
     Gv_adcp = sp.sparse.hstack([-Av, AiM - Av @ Ai0]) * weights.W_MEAS
 
-    # M = [Gv_adcp;G_dac;G_sfc;2*Do;2*Do2;Dv]\[dw_adcp;0*d_dac;0*d_sfc;zeros(size(Do,1)+size(Do2,1)+size(Dv,1),1)];
-    A_vars = [Gv_adcp, G_dac, G_sfc, 2 * Do, 2 * Do2, Dv]
+    # %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+    # % Make vertical ocean velocity small... and here close to the glider measured
+    # % vertical velocity ('W0' from dp/dt) minus flight model.
+    #
+    # W_VERT_VEL = 0.5;
+    #
+    #   ii = find(gz<=max(gz));
+    #   ww = [ones(length(ii),1) ; zeros(Nz-length(ii),1)];
+    #   dd = speye(Nz,Nz);
+    #   for k=1:length(ww)
+    #     dd(k,k)=ww(k);
+    #   end
+    #   dd=dd(ii,:);
+    #   G_small = [sparse(length(ii),Nt) dd dd]*W_VERT_VEL;
+    #   d_small= bindata(glider.ctd_depth,glider.W0-glider.model_wttw,gz(ii))*W_VERT_VEL;
+    #   d_small(isnan(d_small))=0;
+    # gz <= max(gz) holds for every gz, so dd is the Nz x Nz identity: each down- and up-cast ocean W is pulled
+    # toward the binned glider dp/dt minus the flight model's vertical speed.
+    W_VERT_VEL = 0.5
+    dd = sp.sparse.eye(Nz, format="csr")
+    G_small = sp.sparse.hstack([sp.sparse.csr_array((Nz, Nt)), dd, dd]) * W_VERT_VEL
+    d_small = ADCPUtils.bindata(glider.ctd_depth, glider.W0 - glider.Wmod, gz)[0] * W_VERT_VEL
+    d_small[np.isnan(d_small)] = 0
+
+    # M = [Gw_adcp;G_dac;G_sfc;Do;Do2;Dv;G_small]\
+    #     [dw_adcp;0*d_dac;0*d_sfc;zeros(size(Do,1)+size(Do2,1)+size(Dv,1),1);d_small];
+    A_vars = [Gv_adcp, G_dac, G_sfc, Do, Do2, Dv, G_small]
     A_list = []
     for ii in range(len(A_vars)):
         if isinstance(A_vars[ii], list):
@@ -1124,6 +1149,7 @@ def Inverse(
             + (Do2.shape[0] if not isinstance(Do2, list) else 0)
             + (Dv.shape[0] if not isinstance(Dv, list) else 0)
         ),
+        d_small,
     ]
     B_list = _dense_b_list(B_vars)
 

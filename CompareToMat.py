@@ -302,6 +302,7 @@ STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
         _var("glider.longitude", lambda r: r.glider.longitude),
         _var("glider.sound_velocity", lambda r: r.glider.sound_velocity),
         _var("glider.model_wttw", lambda r: r.glider.Wmod),
+        _var("glider.W0", lambda r: r.glider.W0),
         _var("glider.model_uttw", lambda r: np.real(r.glider.UV1)),
         _var("glider.model_vttw", lambda r: np.imag(r.glider.UV1)),
         _var("gps.time", lambda r: r.gps.log_gps_time),
