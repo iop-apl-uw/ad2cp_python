@@ -327,9 +327,9 @@ def Inverse(
 
     D = ADCPFiles.ADCPInverseResults()
 
-    # D.time = param.time_limits[0]:dt/86400:param.time_limits(end);
-    # D.Z0 = interp1(glider.Mtime, glider.ctd_depth, D.Mtime);
-    D.time = np.arange(param.time_limits[0], param.time_limits[-1], dt)
+    # D.time = param.time_limits(1):dt:param.time_limits(end);
+    # D.Z0 = interp1(glider.time, glider.ctd_depth, D.time);
+    D.time = ADCPUtils.colon(param.time_limits[0], dt, param.time_limits[-1])
 
     # Note - this is the first place we get differences in code - it comes down to the matlab handling
     # of interp1d for out-of-bounds values (tails of D.time are outside glider.ctd_time).  Pushing ahead
@@ -351,10 +351,10 @@ def Inverse(
     for ii in range(idx.shape[0]):
         idx[ii] = np.argmin(np.abs(D.time - adcp.time[ii]))
     toff = adcp.time - D.time[idx]
-    # D.Mtime = D.Mtime+mean(toff); % if the regular time is constantly off by a few seconds, shift the regular time.
+    # D.time = D.time+median(toff); % if the regular time is constantly off by a few seconds, shift the regular time.
 
     # if the regular time is constantly off by a few seconds, shift the regular time.
-    D.time = D.time + np.mean(toff)
+    D.time = D.time + np.median(toff)
 
     # D.Mtime(in) = adcp.Mtime; % now some of the times match, and others are close
     # % observed horizontal velocity (relative)

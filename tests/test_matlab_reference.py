@@ -37,7 +37,7 @@ FIXTURES = CompareToMat.list_fixtures()
 
 # Fixture stages known to differ from the reference, and why. Strict xfails: a fix that makes one match fails
 # its test until it comes off this list.
-_INVERSE = "the inverse's own differences (mean vs median toff, the vertical-velocity constraint, ...) - see the plan"
+_INVERSE = "the inverse's own differences (the vertical-velocity constraint, ...) - see the plan"
 KNOWN_DIFFERENCES = {
     **{(fixture, "realtime_inverse"): _INVERSE for fixture in FIXTURES},
 }
@@ -60,4 +60,11 @@ def test_stage_matches_matlab(fixture: str, stage: str, request: pytest.FixtureR
     report = _compare(fixture)
     assert stage in report, f"no {stage} reference for {fixture}"
     mismatches = report[stage]
+    assert not mismatches, "\n".join(str(m) for m in mismatches)
+
+
+@pytest.mark.parametrize("fixture", FIXTURES)
+def test_inverse_time_grid_matches_matlab(fixture: str):
+    # The regular time grid (end point, median ensemble offset) matches even while the rest of the inverse differs
+    mismatches = [m for m in _compare(fixture)["realtime_inverse"] if m.name == "variables_for_plots.D.time"]
     assert not mismatches, "\n".join(str(m) for m in mismatches)

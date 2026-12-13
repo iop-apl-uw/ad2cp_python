@@ -93,6 +93,22 @@ def test_open_netcdf_file_open_failure_returns_none(tmp_path: pathlib.Path):
     assert ADCPUtils.open_netcdf_file(missing, mode="r") is None
 
 
+def test_colon_includes_end_on_the_grid():
+    np.testing.assert_array_equal(ADCPUtils.colon(0.0, 15.0, 45.0), [0.0, 15.0, 30.0, 45.0])
+    np.testing.assert_array_equal(ADCPUtils.colon(0.0, 15.0, 50.0), [0.0, 15.0, 30.0, 45.0])
+
+
+def test_colon_end_within_rounding_counts_as_on_the_grid():
+    a = 1.7e9
+    step = 0.1 * 3  # not exactly 0.3
+    b = a + 10 * 0.3
+    assert ADCPUtils.colon(a, step, b).size == 11
+
+
+def test_colon_empty_when_end_before_start():
+    assert ADCPUtils.colon(10.0, 1.0, 5.0).size == 0
+
+
 def test_it_sg_interp_ap_single_finite_point():
     x = np.array([1.0, np.nan, np.nan])
     y = np.array([1 + 2j, 3 + 4j, 5 + 6j])

@@ -429,6 +429,24 @@ def interp_nm(
 # end
 
 
+def colon(a: float, step: float, b: float) -> NDArray[np.float64]:
+    """Returns MATLAB's ``a:step:b`` - unlike ``np.arange``, it includes ``b`` when it lies on the grid.
+
+    Like MATLAB, ``b`` counts as on the grid when it is within rounding error of it.
+
+    Args:
+        a: The first value.
+        step: The spacing, > 0.
+        b: The last value allowed.
+
+    Returns:
+        ``a``, ``a + step``, ... up to and including the last value not past ``b`` (empty when ``b < a``).
+    """
+    tol = 2.0 * np.finfo(np.float64).eps * max(abs(a), abs(b)) / step
+    n = int(np.floor((b - a) / step + tol))
+    return a + np.arange(n + 1, dtype=np.float64) * step
+
+
 # From https://stackoverflow.com/questions/40890960/numpy-scipy-equivalent-of-matlabs-sparse-function
 def sparse(
     i: NDArray[np.int_], j: NDArray[np.int_], v: NDArray[np.float64], m: int, n: int
