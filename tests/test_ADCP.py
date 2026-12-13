@@ -31,6 +31,7 @@ import pathlib
 
 import numpy as np
 import pytest
+import scipy as sp
 
 import ADCP
 import ADCPConfig
@@ -146,3 +147,11 @@ def test_inverse_w_ocn_dnup_nonconvergence_raises(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(ADCPUtils, "interp_nm", lambda *_args, **_kwargs: None)
     with pytest.raises(ValueError, match="interp_nm failed to converge"):
         ADCP.Inverse(cleaned, gps, glider, weights, param, None)
+
+
+def test_dense_b_list_drops_empty_and_densifies_sparse():
+    dense = np.array([1.0, 2.0])
+    sparse_col = sp.sparse.csr_array(np.array([[3.0], [4.0]]))
+    result = ADCP._dense_b_list([dense, [], sparse_col])
+    assert len(result) == 2
+    np.testing.assert_array_equal(np.hstack(result), [1.0, 2.0, 3.0, 4.0])

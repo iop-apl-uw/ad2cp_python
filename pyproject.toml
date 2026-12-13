@@ -143,4 +143,9 @@ exclude_also = [
     # omit above.
     'if "BaseLog" in sys.modules:',
     "from BaseLog import",
+    # Command-line entry points and the post-mortem debugger hook (DEBUG_PDB is a
+    # hand-set module flag): run by a person at a terminal, not by the tests.
+    'if __name__ == "__main__":',
+    "if DEBUG_PDB:",
     ]
+fail_under = 100

@@ -110,6 +110,22 @@ def _build_synthetic_files(tmp_path: pathlib.Path) -> tuple[pathlib.Path, pathli
     mat_uv1["real"] = default
     mat_uv1["imag"] = default * 0.5
     mat_data[("glider", "UV1")] = mat_uv1
+    # The same conversion for a 2-D and a scalar complex variable
+    grid = np.arange(6.0).reshape(2, 3)
+    py_data[("D", "UV")] = grid + 1j * grid
+    mat_grid = np.zeros(grid.shape, dtype=_COMPLEX_FIELD_DTYPE)
+    mat_grid["real"] = grid
+    mat_grid["imag"] = grid
+    mat_data[("D", "UV")] = mat_grid.T  # stored column-major, as MATLAB writes it; read_matlab swaps back
+    py_data[("inverse_tmp", "d_adcp")] = np.array(1.0 + 2.0j)
+    mat_scalar = np.zeros((), dtype=_COMPLEX_FIELD_DTYPE)
+    mat_scalar["real"] = 1.0
+    mat_scalar["imag"] = 2.0
+    mat_data[("inverse_tmp", "d_adcp")] = mat_scalar
+    # A 3-D complex variable isn't converted: logged and skipped, the rest still compared
+    cube = np.ones((2, 2, 2))
+    py_data[("D", "Z")] = cube + 1j * cube
+    mat_data[("D", "Z")] = np.zeros(cube.shape, dtype=_COMPLEX_FIELD_DTYPE)
 
     python_path = tmp_path / "python_output.hdf5"
     with h5py.File(python_path, "w") as f:
@@ -132,3 +148,4 @@ def test_main_runs_full_comparison_without_raising(tmp_path: pathlib.Path, capsy
     # ones should surface as NOT_CLOSE or shape-mismatch output.
     assert "all_close" in captured.out
     assert "NOT_CLOSE" in captured.out
+    assert "3-D complex not handled - skipping" in captured.err

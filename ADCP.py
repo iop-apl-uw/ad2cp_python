@@ -252,6 +252,28 @@ def CleanADCP(
     return adcp
 
 
+def _dense_b_list(b_vars: list) -> list[np.ndarray]:
+    """Builds the right-hand side pieces for lsqr from an inverse's constraint vectors.
+
+    Empty constraints (the empty list a weight of 0 leaves) are dropped and sparse ones made dense.
+
+    Args:
+        b_vars: The constraint vectors, in the order their rows appear in the A matrix.
+
+    Returns:
+        The vectors as ndarrays, ready for np.hstack.
+    """
+    b_list = []
+    for b_var in b_vars:
+        if isinstance(b_var, list):
+            continue
+        if isinstance(b_var, (sp.sparse.sparray, sp.sparse.spmatrix)):  # sp.sparse.issparse, but narrows
+            b_list.append(np.squeeze(np.asarray(b_var.todense())))
+        else:
+            b_list.append(b_var)
+    return b_list
+
+
 # Matches ad2cp_inverse6 from matlab code
 def Inverse(
     adcp: ADCPFiles.ADCPRealtimeData,
@@ -1039,14 +1061,7 @@ def Inverse(
         d_deep,
         d_bottom,
     ]
-    B_list = []
-    for ii in range(len(B_vars)):
-        if isinstance(B_vars[ii], list):
-            continue
-        elif sp.sparse.issparse(B_vars[ii]):
-            B_list.append(np.squeeze(B_vars[ii].todense()))  # ty: ignore[unresolved-attribute]
-        else:
-            B_list.append(B_vars[ii])
+    B_list = _dense_b_list(B_vars)
 
     A = sp.sparse.vstack(A_list).tocsr()
     B = np.hstack(B_list)
@@ -1115,14 +1130,7 @@ def Inverse(
             + (Dv.shape[0] if not isinstance(Dv, list) else 0)
         ),
     ]
-    B_list = []
-    for b_var in B_vars:
-        if isinstance(b_var, list):
-            continue
-        elif isinstance(b_var, (sp.sparse.sparray, sp.sparse.spmatrix)):  # sp.sparse.issparse, but narrows
-            B_list.append(np.squeeze(b_var.todense()))
-        else:
-            B_list.append(b_var)
+    B_list = _dense_b_list(B_vars)
 
     A = sp.sparse.vstack(A_list).tocsr()
     B = np.hstack(B_list)

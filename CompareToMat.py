@@ -245,7 +245,8 @@ def main(cmdline_args: list[str] = sys.argv[1:]) -> None:
                 elif len(np.shape(mat_var)) == 0:
                     mat_var = mat_var["real"] + 1j * mat_var["imag"]
                 else:
-                    log_error("1d case not handled")
+                    log_error(f"{name_str} {len(np.shape(mat_var))}-D complex not handled - skipping")
+                    continue
 
         # atol = 1.0
         # while np.allclose(py_var, mat_var, equal_nan=True, atol=atol):

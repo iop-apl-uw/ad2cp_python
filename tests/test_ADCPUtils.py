@@ -248,6 +248,12 @@ def test_isosurface_no_crossing_returns_nan():
     assert np.isnan(float(result))
 
 
+def test_interp1d_extends_both_ends_with_nearest_value():
+    # New times reach past the data at both ends: the end values are held
+    result = ADCPUtils.interp1d(np.array([10.0, 20.0]), np.array([1.0, 3.0]), np.array([0.0, 15.0, 30.0]))
+    np.testing.assert_allclose(result, [1.0, 2.0, 3.0])
+
+
 def test_create_nc_var_scalar_nan_written_as_fill_value(tmp_path: pathlib.Path):
     # Regression: "inp_data == np.nan" is never true, so a scalar NaN went out as NaN, not the FillValue
     var_meta = ADCPConfig.LoadVarMeta(pathlib.Path(ADCPUtils.__file__).parent / "config" / "var_meta.yml")

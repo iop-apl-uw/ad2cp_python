@@ -299,3 +299,12 @@ def test_log_warning_max_count_negative_counts_by_full_message():
     _log_warning_msg("first", -5)
     _log_warning_msg("second", -5)
     assert len(ADCPLog.log_warning_max_count) == 2
+
+
+def test_log_debug_goes_to_the_logger_when_debug_enabled(caplog: pytest.LogCaptureFixture):
+    ADCPLog.ADCPLogger(_opts(debug=True))
+    logger = ADCPLog.ADCPLogger.log
+    assert logger is not None
+    with caplog.at_level(logging.DEBUG, logger=logger.name):
+        ADCPLog.log_debug("a debug line")
+    assert "a debug line" in caplog.text
