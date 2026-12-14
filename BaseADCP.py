@@ -262,6 +262,28 @@ def init_extension(
     return 0
 
 
+def with_previous_dives(dive_nc_file_names: list[pathlib.Path]) -> list[pathlib.Path]:
+    """Adds each dive's previous dive's netCDF file (when it exists) to a list of dive files.
+
+    For next_dive_gps 2: the previous dive is redone with this dive's GPS2, now that this dive's file exists.
+
+    Args:
+        dive_nc_file_names: Dive netCDF files (p<sg><dive>.nc).
+
+    Returns:
+        The files and their previous dives', each once, sorted.
+    """
+    files = {pathlib.Path(f) for f in dive_nc_file_names}
+    for f in list(files):
+        prefix, dive = f.stem[:-4], f.stem[-4:]
+        if not dive.isdigit():
+            continue
+        previous = f.with_name(f"{prefix}{int(dive) - 1:04d}.nc")
+        if int(dive) > 0 and previous.exists():
+            files.add(previous)
+    return sorted(files)
+
+
 def load_additional_arguments() -> tuple[list[str], dict[str, str], dict[str, BaseOptsType.options_t]]:
     """Defines and extends arguments related to this extension.
 
@@ -438,6 +460,10 @@ def main(
         return 1
 
     var_meta = ADCPConfig.LoadVarMeta(base_opts.adcp_var_meta_file)
+
+    if param.next_dive_gps == 2 and nc_files_created is not None:
+        # In real time: dive N-1 was processed before dive N's file (and its GPS2) existed - redo it
+        dive_nc_file_names = with_previous_dives(dive_nc_file_names)
 
     for dive_nc_file_name in dive_nc_file_names:
         # TODO - remove when collect_nc_perdive_files is converted to pathlib

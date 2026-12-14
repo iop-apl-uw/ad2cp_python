@@ -659,6 +659,16 @@ use_glider_compass:
     units: bool
   nc_type: i
   decimal_pts: -1
+next_dive_gps:
+  nc_dimensions: []
+  nc_varname: ad2cp_param_next_dive_gps
+  nc_attribs:
+    FillValue: -999
+    description: "Use the next dive's GPS2 (last fix before it dives): 0 no, 1 when its file exists, 2 as 1 and dive N-1 is redone when dive N is processed (basestation)"
+    coverage_content_type: auxiliaryInformation
+    units: "1"
+  nc_type: i
+  decimal_pts: -1
 time_limits:
   nc_dimensions: ["time_limits_dim"]
   nc_varname: ad2cp_param_time_limits

@@ -29,6 +29,7 @@
 
 import pathlib
 import re
+import shutil
 
 import numpy as np
 import pytest
@@ -160,3 +161,42 @@ def test_var_meta_file_option_covers_init_extension_programs(extension: str):
 
     group = module.load_additional_arguments()[2]["adcp_var_meta_file"].group
     assert programs - group == set()
+
+
+def test_with_previous_dives_adds_each_existing_previous_dive_once(tmp_path: pathlib.Path):
+    BaseADCP = pytest.importorskip("BaseADCP", reason="Not installed under basestation3")
+    for dive in (1, 3, 4, 5):
+        (tmp_path / f"p171{dive:04d}.nc").touch()
+    (tmp_path / "p1710000.nc").touch()
+    listed = [tmp_path / "p1710005.nc", tmp_path / "p1710004.nc", tmp_path / "p1710001.nc", tmp_path / "odd.nc"]
+    # 5 -> 4 (already listed), 4 -> 3, 1 -> 0; dive 2's file doesn't exist; odd.nc has no dive number
+    assert [f.name for f in BaseADCP.with_previous_dives(listed)] == [
+        "odd.nc", "p1710000.nc", "p1710001.nc", "p1710003.nc", "p1710004.nc", "p1710005.nc",
+    ]
+
+
+@pytest.mark.parametrize("next_dive_gps", [1, 2])
+def test_extension_redoes_the_previous_dive_only_with_next_dive_gps_2(tmp_path: pathlib.Path, next_dive_gps: int):
+    BaseADCP = pytest.importorskip("BaseADCP", reason="Not installed under basestation3")
+    mission_dir = tmp_path / "mission_dir"
+    mission_dir.mkdir()
+    for dive in (100, 101):
+        shutil.copy(f"testdata/sg171_EKAMSAT_Apr24/p171{dive:04d}.nc", mission_dir)
+    cfg = tmp_path / "adcp.yml"
+    cfg.write_text(f"params:\n  next_dive_gps: {next_dive_gps}\n")
+    # As MakeDiveProfiles calls it, with dive 101 just made
+    assert (
+        BaseADCP.main(
+            ["--mission_dir", str(mission_dir), "--adcp_config_file", str(cfg)],
+            nc_files_created=[mission_dir / "p1710101.nc"],
+        )
+        == 0
+    )
+    with xr.open_dataset(mission_dir / "p1710100.nc", decode_times=False) as ds:
+        redone = "ad2cp_inv_profile_uocn" in ds.variables
+        if redone:
+            # Dive 100's GPS window now ends at dive 101's GPS2
+            with xr.open_dataset(mission_dir / "p1710101.nc", decode_times=False) as nxt:
+                gps2 = float(nxt["log_gps_time"].values[1])
+            assert float(ds["ad2cp_param_time_limits"].values[1]) == pytest.approx(gps2, abs=0.01)
+    assert redone == (next_dive_gps == 2)

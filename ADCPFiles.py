@@ -439,12 +439,16 @@ class SGData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
         #     gps.Mtime = [gps.Mtime;G1.log_gps_time(ige)/86400+datenum(1970,1,1)];
         #   end
         # end
+        # The next dive's GPS2, when param.next_dive_gps asks for it
         next_dive_ncf = ncf_name.parent / f"p{param.sg_id:03d}{self.dive + 1:04d}.nc"
-        if next_dive_ncf.exists():
+        if param.next_dive_gps and next_dive_ncf.exists():
             next_ds = ADCPUtils.open_netcdf_file(next_dive_ncf)
             if next_ds:
-                gps.LL = np.hstack((gps.LL, next_ds["log_gps_lon"][1] + 1j * next_ds["log_gps_lat"][1]))
-                gps.log_gps_time = np.hstack((gps.log_gps_time, next_ds["log_gps_time"][1]))
+                try:
+                    gps.LL = np.hstack((gps.LL, next_ds["log_gps_lon"][1] + 1j * next_ds["log_gps_lat"][1]))
+                    gps.log_gps_time = np.hstack((gps.log_gps_time, next_ds["log_gps_time"][1]))
+                finally:
+                    next_ds.close()
 
         # LLgsm = glider.longitude_gsm+1i*glider.latitude_gsm;
         # LL = glider.longitude+1i*glider.latitude; % best estimate? includes dac.
