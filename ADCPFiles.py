@@ -529,6 +529,25 @@ class ADCPData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
     """Placeholder for a full (non-realtime) ADCP data set. Currently unused/empty."""
 
 
+def ADCPReadSGNCFGlider(
+    ds: netCDF4.Dataset, ncf_name: pathlib.Path, param: ADCPConfig.Params
+) -> tuple[SGData, GPSData]:
+    """Reads and initializes the glider and GPS data from a dive netCDF file - all the raw processing needs.
+
+    Args:
+        ds: Open dive netCDF dataset to read variables from.
+        ncf_name: Path to ``ds``.
+        param: Inverse processing parameters.
+
+    Returns:
+        A tuple ``(glider, gps)`` of the initialized data objects.
+    """
+    glider = SGData()
+    gps = GPSData()
+    glider.init(ds, ncf_name, param, gps)
+    return (glider, gps)
+
+
 def ADCPReadSGNCF(
     ds: netCDF4.Dataset, ncf_name: pathlib.Path, param: ADCPConfig.Params
 ) -> tuple[SGData, GPSData, ADCPRealtimeData]:
@@ -545,9 +564,7 @@ def ADCPReadSGNCF(
     adcp_realtime_data = ADCPRealtimeData()
     adcp_realtime_data.init(ds, ncf_name, param)
 
-    glider = SGData()
-    gps = GPSData()
-    glider.init(ds, ncf_name, param, gps)
+    glider, gps = ADCPReadSGNCFGlider(ds, ncf_name, param)
 
     # adcp_raw = ADCPData()
     # adcp_raw.init()

@@ -58,6 +58,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pre-2023 backwards mount), the fixed descent/climb beam transformations by beam map (others left NaN), single
   precision as in MATLAB. It and `ADCP.CleanADCP` on the raw data match MATLAB on the five raw fixtures
   (`raw_load`, `raw_clean` stages; velocities, depths and correlations exactly).
+- `SGADCP.py` processes the raw ADCP data, post-mission: `--process {realtime,raw,both}` (default realtime, as
+  before) and `--adcp_raw_dir` (the root of the scicon's `sc<dive>*/ad2cp.dao` directories). The raw results go
+  to `<mission>-adcp-raw.nc`: the same profile variables as `-adcp-realtime.nc` (their comments say raw data),
+  plus the near-glider time series (`ad2cp_timeseries_time`, `_ux`, `_uy`, `_uz`). `--save_details` writes the
+  raw processing to `p<glider><dive>_raw.hdf5`. A dive whose netCDF file has no realtime ADCP data is still
+  processed from its raw data (a warning, not a skipped dive), and the realtime data isn't read for `raw`.
+  `ADCPFiles.ADCPReadSGNCFGlider` reads just the glider and GPS data.
 - `ADCPRaw.near_glider_timeseries`: the cleaned raw data's glider-frame velocities in the two bins nearest the
   glider (ad2cp_matlab's `timeseries_adcp`). With `ADCP.Inverse` on the cleaned raw data, the `raw_inverse`
   stage matches MATLAB on the five raw fixtures - every stage of the raw processing now does. As for the realtime

@@ -534,7 +534,7 @@ def load_raw(
 
 
 @dataclass
-class NearGliderTimeseries(ExtendedDataClass.ExtendedDataClass):
+class NearGliderTimeseries(ExtendedDataClass.ExtendedDataClass, ADCPFiles.SaveToHDF5):
     """The raw data's velocities next to the glider, in the glider's frame: one value per ensemble."""
 
     time: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))

@@ -157,6 +157,22 @@ def ADCPOptions(description: str, calling_module: str, cmdline_args: list[str] =
             action=argparse.BooleanOptionalAction,
         )
 
+        ap.add_argument(
+            "--process",
+            help="Which ADCP data to process: the realtime data in the dive netCDF files, the raw data from the "
+            "scicon (post-mission, needs --adcp_raw_dir), or both. Each goes to its own mission file "
+            "(<mission>-adcp-realtime.nc, <mission>-adcp-raw.nc)",
+            choices=("realtime", "raw", "both"),
+            default="realtime",
+        )
+
+        ap.add_argument(
+            "--adcp_raw_dir",
+            help="Root of the scicon's per-dive directories (sc<dive>*/ad2cp.dao), for --process raw or both",
+            action=FullPathlibAction,
+            default=None,
+        )
+
         ap.add_argument("ncf_files", help="Seaglider netcdf files", nargs="*")
 
     if calling_module == "SGADCPPlot":

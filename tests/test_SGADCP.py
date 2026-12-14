@@ -102,7 +102,7 @@ def test_main_no_matching_ncf_files_returns_1(tmp_path: pathlib.Path):
 @pytest.mark.parametrize(
     "target,side_effect,expect_log",
     [
-        ("ADCPFiles", "ADCPReadSGNCF", "skipping"),
+        ("ADCPFiles", "ADCPReadSGNCFGlider", "skipping"),
         ("ADCPRealtime", "TransformToInstrument", "Problem transforming compass data"),
         ("ADCP", "CleanADCP", "Problem cleaning realtime adcp data"),
         ("ADCP", "Inverse", "Problem performing inverse calculation"),
@@ -129,7 +129,7 @@ def test_main_read_sgncf_keyerror_skips_dive_returns_1(monkeypatch: pytest.Monke
     def _raise(*_args: object, **_kwargs: object) -> None:
         raise KeyError("some_var")
 
-    monkeypatch.setattr(SGADCP.ADCPFiles, "ADCPReadSGNCF", _raise)
+    monkeypatch.setattr(SGADCP.ADCPFiles, "ADCPReadSGNCFGlider", _raise)
     assert SGADCP.main(["--mission_dir", str(mission_dir)]) == 1
 
 
@@ -238,19 +238,19 @@ def test_main_writes_east_and_north_and_the_glider_vars_from_the_right_fields(
     # glider variable held the glider's time
     mission_dir = _single_dive_mission(tmp_path)
     seen = {}
-    real_read, real_inverse = SGADCP.ADCPFiles.ADCPReadSGNCF, SGADCP.ADCP.Inverse
+    real_read, real_inverse = SGADCP.ADCPFiles.ADCPReadSGNCFGlider, SGADCP.ADCP.Inverse
 
     def _read(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
-        glider, gps, adcp = real_read(*args, **kwargs)
+        glider, gps = real_read(*args, **kwargs)
         seen["glider"] = glider
-        return glider, gps, adcp
+        return glider, gps
 
     def _inverse(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         D, profile, variables_for_plot, inverse_tmp = real_inverse(*args, **kwargs)
         seen["profile"] = profile
         return D, profile, variables_for_plot, inverse_tmp
 
-    monkeypatch.setattr(SGADCP.ADCPFiles, "ADCPReadSGNCF", _read)
+    monkeypatch.setattr(SGADCP.ADCPFiles, "ADCPReadSGNCFGlider", _read)
     monkeypatch.setattr(SGADCP.ADCP, "Inverse", _inverse)
     assert SGADCP.main(["--mission_dir", str(mission_dir), "--include_glider_vars"]) == 0
     (output_nc,) = mission_dir.glob("*-adcp-realtime.nc")
@@ -280,3 +280,115 @@ def test_main_writes_east_and_north_and_the_glider_vars_from_the_right_fields(
             got = ds.variables[nc_name][:].filled(np.nan)
             atol = 0.51 * 10.0**-decimals
             np.testing.assert_allclose(got, expected, rtol=1e-6, atol=atol, equal_nan=True, err_msg=nc_name)
+
+
+def _raw_dive_mission(tmp_path: pathlib.Path) -> pathlib.Path:
+    """One dive with its raw files (sc0005a/b) in the mission dir, which is also the raw dir."""
+    mission_dir = tmp_path / "mission"
+    mission_dir.mkdir()
+    shutil.copy("testdata/downward/p2650005.nc", mission_dir / "p2650005.nc")
+    for half in ("sc0005a", "sc0005b"):
+        shutil.copytree(f"testdata/downward/{half}", mission_dir / half)
+    return mission_dir
+
+
+def _raw_args(mission_dir: pathlib.Path, process: str = "both") -> list[str]:
+    return ["--mission_dir", str(mission_dir), "--adcp_raw_dir", str(mission_dir), "--process", process]
+
+
+def test_main_both_writes_realtime_and_raw_files(tmp_path: pathlib.Path):
+    mission_dir = _raw_dive_mission(tmp_path)
+    assert SGADCP.main([*_raw_args(mission_dir), "--save_details"]) == 0
+    (realtime_nc,) = mission_dir.glob("*-adcp-realtime.nc")
+    (raw_nc,) = mission_dir.glob("*-adcp-raw.nc")
+    with netCDF4.Dataset(realtime_nc) as ds:
+        assert "ad2cp_timeseries_ux" not in ds.variables
+        assert "realtime data" in ds.variables["ad2cp_inv_profile_uocn"].comments
+    with netCDF4.Dataset(raw_nc) as ds:
+        assert ds.variables["ad2cp_inv_profile_dive"][:].tolist() == [5, 5]
+        assert "raw data" in ds.variables["ad2cp_inv_profile_uocn"].comments
+        n = ds.dimensions["ad2cp_timeseries_point"].size
+        assert n > 100 and ds.variables["ad2cp_timeseries_uz"].shape == (n,)
+    with h5py.File(mission_dir / "p2650005_raw.hdf5") as hdf:
+        assert {"adcp_raw", "timeseries_adcp", "inverse_tmp"} <= set(hdf.keys())
+    assert (mission_dir / "p2650005.hdf5").exists()
+
+
+def test_main_raw_only_does_not_read_the_realtime_data(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path):
+    mission_dir = _raw_dive_mission(tmp_path)
+
+    def _no_realtime(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the realtime data was read")
+
+    monkeypatch.setattr(SGADCP.ADCPFiles.ADCPRealtimeData, "init", _no_realtime)
+    assert SGADCP.main(_raw_args(mission_dir, "raw")) == 0
+    assert [f.name.split("-adcp-")[1] for f in mission_dir.glob("*-adcp-*.nc")] == ["raw.nc"]
+
+
+def test_main_raw_without_raw_dir_returns_1(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]):
+    mission_dir = _raw_dive_mission(tmp_path)
+    assert SGADCP.main(["--mission_dir", str(mission_dir), "--process", "raw"]) == 1
+    assert "--adcp_raw_dir" in capsys.readouterr().err
+
+
+def test_main_no_realtime_data_still_processes_the_raw(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path):
+    # A dive netCDF without realtime ADCP data: warned, and the raw data is still processed
+    mission_dir = _raw_dive_mission(tmp_path)
+
+    def _missing(*_args: object, **_kwargs: object) -> None:
+        raise KeyError("Neither ad2cp_time nor cp_time")
+
+    monkeypatch.setattr(SGADCP.ADCPFiles.ADCPRealtimeData, "init", _missing)
+    # No realtime file (no dive had realtime data), so 1 - but the raw file is written
+    assert SGADCP.main(_raw_args(mission_dir)) == 1
+    assert len(list(mission_dir.glob("*-adcp-raw.nc"))) == 1
+    assert not list(mission_dir.glob("*-adcp-realtime.nc"))
+
+
+def test_main_realtime_read_failure_still_processes_the_raw(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path):
+    mission_dir = _raw_dive_mission(tmp_path)
+
+    def _raise(*_args: object, **_kwargs: object) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(SGADCP.ADCPFiles.ADCPRealtimeData, "init", _raise)
+    assert SGADCP.main(_raw_args(mission_dir)) == 1
+    assert len(list(mission_dir.glob("*-adcp-raw.nc"))) == 1
+
+
+def test_main_no_raw_files_writes_only_the_realtime(tmp_path: pathlib.Path):
+    mission_dir = _single_dive_mission(tmp_path)
+    assert SGADCP.main(_raw_args(mission_dir)) == 1
+    assert len(list(mission_dir.glob("*-adcp-realtime.nc"))) == 1
+    assert not list(mission_dir.glob("*-adcp-raw.nc"))
+
+
+@pytest.mark.parametrize("load_raw", ["raises", "none"])
+def test_main_raw_load_failure_skips_the_raw(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, load_raw: str):
+    mission_dir = _raw_dive_mission(tmp_path)
+
+    def _load(*_args: object, **_kwargs: object) -> None:
+        if load_raw == "raises":
+            raise ValueError("boom")
+
+    monkeypatch.setattr(SGADCP.ADCPRaw, "load_raw", _load)
+    assert SGADCP.main(_raw_args(mission_dir, "raw")) == 1
+    assert not list(mission_dir.glob("*-adcp-raw.nc"))
+
+
+def test_raw_var_meta_names_the_raw_data_and_leaves_the_rest():
+    var_meta = SGADCP.ADCPConfig.LoadVarMeta(pathlib.Path("config/var_meta.yml"))
+    raw = SGADCP.raw_var_meta(var_meta)
+    assert raw["inverse_profile_velocity_east"].nc_attribs.comments == (
+        "Output of ad2cp inverse processing of raw data"
+    )
+    assert "realtime" in str(var_meta["inverse_profile_velocity_east"].nc_attribs.comments)
+    assert raw["glider_temperature"] is var_meta["glider_temperature"]
+
+
+def test_main_no_netcdf_file_opens_returns_1(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]):
+    mission_dir = tmp_path / "mission"
+    mission_dir.mkdir()
+    (mission_dir / "p2650001.nc").write_text("not a real netcdf file")
+    assert SGADCP.main(["--mission_dir", str(mission_dir)]) == 1
+    assert "could be opened" in capsys.readouterr().err
