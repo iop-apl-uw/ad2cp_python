@@ -87,6 +87,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Raw processing: the beam-to-glider and glider-to-Earth rotations gave a slightly different last bit on
+  x86_64 than on arm64 (numpy's `einsum` sums differently by CPU), so the raw stages matched ad2cp_matlab only
+  on arm64 - GitHub CI failed. They now sum the way MATLAB does, as fused multiply-adds in order, emulated
+  exactly, and match on both.
 - The next dive's netCDF file, opened for its GPS fix, is closed again (it was left open).
 - `SGADCP.py`'s `-adcp-realtime.nc`: the east and north velocities were swapped - u (east) was written to the
   `*_vocn`/`*_vttw_*` (north) variables and v (north) to the `*_uocn`/`*_uttw_*` (east) ones, for the ocean,

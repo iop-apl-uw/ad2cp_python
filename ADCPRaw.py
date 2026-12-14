@@ -373,6 +373,54 @@ def read_nortek(filename: pathlib.Path) -> list[NortekAverage]:
     return out
 
 
+def _fma_f32(
+    a: npt.NDArray[np.float32], b: npt.NDArray[np.float32], c: npt.NDArray[np.float32]
+) -> npt.NDArray[np.float32]:
+    """Fused multiply-add in single precision, ``a * b + c`` rounded once, the same on every platform.
+
+    A single x single product is exact in double. The sum with ``c`` is made exact too (TwoSum: the double
+    sum plus its rounding error), then rounded to odd in double - nudged one double ulp toward the error when
+    it isn't exact and lands on an even mantissa - so the rounding to single gives the correctly rounded
+    fused result (round-to-odd at 53 bits >= 24 + 2 can't double-round).
+
+    Args:
+        a: First factors.
+        b: Second factors.
+        c: Addends.
+
+    Returns:
+        The fused results, single.
+    """
+    prod = a.astype(np.float64) * b.astype(np.float64)
+    add = np.broadcast_to(c, prod.shape).astype(np.float64)
+    total = prod + add
+    virtual = total - prod
+    err = (prod - (total - virtual)) + (add - virtual)
+    even = np.bitwise_and(total.view(np.int64), 1) == 0
+    total = np.where((err != 0) & even, np.nextafter(total, np.copysign(np.inf, err)), total)
+    return total.astype(np.float32)
+
+
+def _matvec_f32(m: npt.NDArray[np.float32], v: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+    """Multiplies 3x3 matrices by 3-vectors in single precision, as MATLAB does on arm64.
+
+    MATLAB (on Apple silicon) sums with fused multiply-adds: ``fma(m2, v2, fma(m1, v1, m0 v0))``. numpy's
+    ``einsum`` does the same on arm64 but not on x86_64, where its last bit differs from MATLAB's - so the
+    chain is spelled out, with each fused step emulated exactly (``_fma_f32``).
+
+    Args:
+        m: The matrices, ... x 3 x 3 (broadcast against ``v``).
+        v: The vectors, ... x 3.
+
+    Returns:
+        The products, ... x 3.
+    """
+    v = v[..., np.newaxis, :]
+    out = m[..., 0] * v[..., 0]
+    out = _fma_f32(m[..., 1], v[..., 1], out)
+    return _fma_f32(m[..., 2], v[..., 2], out)
+
+
 def rotate(
     vel: npt.NDArray[np.float32],
     heading: npt.NDArray[np.float64],
@@ -397,14 +445,14 @@ def rotate(
         factor (the z component of the rotated vertical: cos(pitch) cos(roll)).
     """
     f32 = np.float32
-    vel_xyz = np.einsum("ij,cnj->cni", xfavg.astype(f32), vel.astype(f32))
+    vel_xyz = _matvec_f32(xfavg.astype(f32), vel.astype(f32))
     xyz2enu = np.empty((vel.shape[1], 3, 3))
     for nn in range(vel.shape[1]):
         H, P = ADCPRealtime._heading_tilt_matrices(
             np.pi * (heading[nn] - 90.0) / 180.0, np.pi * pitch[nn] / 180.0, np.pi * roll[nn] / 180.0
         )
         xyz2enu[nn] = H @ P
-    vel_enu = np.einsum("nij,cnj->cni", xyz2enu.astype(f32), vel_xyz)
+    vel_enu = _matvec_f32(xyz2enu.astype(f32), vel_xyz)
     tilt = (np.cos(np.pi * pitch / 180.0) * np.cos(np.pi * roll / 180.0)).astype(f32)
     return vel_xyz, vel_enu, tilt
 
@@ -467,8 +515,25 @@ def load_raw(
     """
     parts: dict[str, list[npt.NDArray]] = {
         name: []
-        for name in ("U", "V", "W", "Z", "Z0", "time", "TiltFactor", "C", "A", "Ux", "Uy", "Uz", "heading",
-                     "pitch", "roll", "Svel", "pressure")
+        for name in (
+            "U",
+            "V",
+            "W",
+            "Z",
+            "Z0",
+            "time",
+            "TiltFactor",
+            "C",
+            "A",
+            "Ux",
+            "Uy",
+            "Uz",
+            "heading",
+            "pitch",
+            "roll",
+            "Svel",
+            "pressure",
+        )
     }
     last: NortekAverage | None = None
     for filename in files:

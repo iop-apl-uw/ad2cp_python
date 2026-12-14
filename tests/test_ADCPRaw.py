@@ -27,6 +27,7 @@
 ## LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
 ## OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+import fractions
 import pathlib
 
 import numpy as np
@@ -273,6 +274,54 @@ def test_rotate_level_north_is_identity_after_the_beam_transform():
     # Heading 90 (east): x forward points east, y (port) north
     np.testing.assert_allclose(enu[:, 0, :], [[1.0, 1.0, 1.0]] * 2, atol=1e-6)
     np.testing.assert_allclose(tilt, [1.0])
+
+
+def _exact_fma_f32(a: np.float32, b: np.float32, c: np.float32) -> np.float32:
+    # Exact a * b + c, rounded once to single (round half to even): bracket it between neighbouring singles
+    exact = fractions.Fraction(float(a)) * fractions.Fraction(float(b)) + fractions.Fraction(float(c))
+    near = np.float32(float(exact))
+    lo, hi = (
+        (np.nextafter(near, np.float32(-np.inf)), near)
+        if fractions.Fraction(float(near)) > exact
+        else (near, np.nextafter(near, np.float32(np.inf)))
+    )
+    d_lo, d_hi = exact - fractions.Fraction(float(lo)), fractions.Fraction(float(hi)) - exact
+    if d_lo != d_hi:
+        return lo if d_lo < d_hi else hi
+    return lo if int(lo.view(np.int32)) % 2 == 0 else hi
+
+
+def test_fma_f32_is_the_exact_fused_result():
+    rng = np.random.default_rng(42)
+    a, b, c = ((rng.standard_normal(2000) * 10.0 ** rng.integers(-3, 3, 2000)).astype(np.float32) for _ in range(3))
+    got = ADCPRaw._fma_f32(a, b, c)
+    assert got.dtype == np.float32
+    expected = [_exact_fma_f32(x, y, z) for x, y, z in zip(a, b, c, strict=True)]
+    np.testing.assert_array_equal(got, expected)
+
+
+def test_fma_f32_does_not_double_round():
+    # (1 + 2^-12)^2 = 1 + 2^-11 + 2^-24 lands exactly halfway between two singles; + 2^-80 is just above it,
+    # so the fused result rounds up. Rounding to double first would lose the 2^-80 and round the tie to even
+    # (down).
+    a = np.array([1 + 2.0**-12], dtype=np.float32)
+    c = np.array([2.0**-80], dtype=np.float32)
+    assert ADCPRaw._fma_f32(a, a, c)[0] == np.float32(1 + 2.0**-11 + 2.0**-23)
+    assert ADCPRaw._fma_f32(a, a, -c)[0] == np.float32(1 + 2.0**-11)
+    # Naive double rounding gets the first one wrong
+    assert np.float32(float(a[0]) * float(a[0]) + float(c[0])) == np.float32(1 + 2.0**-11)
+
+
+def test_matvec_f32_sums_as_fused_multiply_adds_in_order():
+    rng = np.random.default_rng(7)
+    m = rng.standard_normal((50, 3, 3)).astype(np.float32)
+    v = rng.standard_normal((50, 3)).astype(np.float32)
+    got = ADCPRaw._matvec_f32(m, v)
+    for n in range(50):
+        for i in range(3):
+            t = m[n, i, 0] * v[n, 0]
+            t = _exact_fma_f32(m[n, i, 1], v[n, 1], t)
+            assert got[n, i] == _exact_fma_f32(m[n, i, 2], v[n, 2], t)
 
 
 def test_near_glider_timeseries_means_the_first_two_bins_ignoring_nan():
