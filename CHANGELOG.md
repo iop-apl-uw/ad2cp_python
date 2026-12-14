@@ -58,6 +58,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `make matlab-ref` to a scratch directory, for hand-run comparisons beyond the fixtures (one dive's run is
   now `reference_dive.m`, shared with `make_reference.m`).
 - Docs workflow: publishes the site to GitHub Pages on every push to master.
+- `ADCPRaw.py`, the start of the post-mission raw processing: `read_nortek` reads a scicon `ad2cp.dao` file's
+  Average ensembles as ad2cp_matlab's `Nortek_to_mat_quiet.m` does, matching it exactly on the five raw
+  fixtures (`raw_nortek` stage). The scicon's copy of the instrument configuration is always cut short, so, as
+  in MATLAB, it is dropped; Burst, Echo and Text records are skipped. `CompareToMat` reads MATLAB char arrays by
+  their class (uint16 data stays numeric) and gives 3-D arrays in MATLAB's axis order.
+- `ADCPRaw.load_raw` (with `rotate`): a dive's raw files to Earth-frame velocities, as ad2cp_matlab's
+  `ad2cp_matlab_load_raw.m` and `Nortek_Rotate_LR.m` - the glider's heading, pitch and roll (turned for the
+  pre-2023 backwards mount), the fixed descent/climb beam transformations by beam map (others left NaN), single
+  precision as in MATLAB. It and `ADCP.CleanADCP` on the raw data match MATLAB on the five raw fixtures
+  (`raw_load`, `raw_clean` stages; velocities, depths and correlations exactly).
+- `SGADCP.py` processes the raw ADCP data, post-mission: `--process {realtime,raw,both}` (default realtime, as
+  before) and `--adcp_raw_dir` (the root of the scicon's `sc<dive>*/ad2cp.dao` directories). The raw results go
+  to `<mission>-adcp-raw.nc`: the same profile variables as `-adcp-realtime.nc` (their comments say raw data),
+  plus the near-glider time series (`ad2cp_timeseries_time`, `_ux`, `_uy`, `_uz`). `--save_details` writes the
+  raw processing to `p<glider><dive>_raw.hdf5`. A dive whose netCDF file has no realtime ADCP data is still
+  processed from its raw data (a warning, not a skipped dive), and the realtime data isn't read for `raw`.
+  `ADCPFiles.ADCPReadSGNCFGlider` reads just the glider and GPS data.
+- `ADCPRaw.near_glider_timeseries`: the cleaned raw data's glider-frame velocities in the two bins nearest the
+  glider (ad2cp_matlab's `timeseries_adcp`). With `ADCP.Inverse` on the cleaned raw data, the `raw_inverse`
+  stage matches MATLAB on the five raw fixtures - every stage of the raw processing now does. As for the realtime
+  data, the raw inverse runs only with at least three ensembles left after cleaning (MATLAB has no such check
+  for the raw data).
+- `ADCP.CleanADCP`: the correlation mask (bins below `Cmin` dropped from U and V) for data that carries beam
+  correlations - the raw data; the realtime data has none and is unchanged.
+- Settings for the raw processing: `Cmin` (default 20 percent) and the mission-long corrections `dheading`,
+  `dpitch`, `droll` (degrees, default 0).
 
 ### Fixed
 

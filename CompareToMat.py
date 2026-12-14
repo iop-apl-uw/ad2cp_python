@@ -51,15 +51,17 @@ import numpy.typing as npt
 import ADCP
 import ADCPConfig
 import ADCPFiles
+import ADCPRaw
 import ADCPRealtime
 import ADCPUtils
 
 TESTDATA_DIR = pathlib.Path(__file__).parent / "testdata"
 REF_DIR = TESTDATA_DIR / "matlab_ref"
 
-# The realtime stages, in processing order. The raw stages (raw_nortek, raw_load, raw_clean, raw_inverse) are
-# in the reference files too; they are compared once the raw processing is ported.
+# The stages, in processing order. The raw stages run only for fixtures with raw files (sc<dive>*/ad2cp.dao).
 REALTIME_STAGES = ("realtime_files", "realtime_clean", "realtime_inverse")
+RAW_STAGES = ("raw_nortek", "raw_load", "raw_clean", "raw_inverse")
+STAGES = REALTIME_STAGES + RAW_STAGES
 
 # Default tolerances: np.isclose(py, mat, rtol, atol) - pure arithmetic agrees to rounding
 RTOL = 1e-9
@@ -79,8 +81,8 @@ def read_matlab(filename: pathlib.Path) -> dict[str, Any]:
 
     Returns:
         Nested dict mirroring the file's HDF5 group structure; leaf values are
-        ndarrays (with FORTRAN-to-C axis order swapped for 2D+ arrays), or lists
-        of resolved object references for cell/struct arrays.
+        ndarrays (axes reversed - HDF5 holds MATLAB's column-major arrays in reverse order - so they index as in
+        MATLAB), str for MATLAB char arrays, or lists of resolved object references for cell/struct arrays.
     """
 
     def conv(path: str = "") -> dict[str, Any]:
@@ -90,8 +92,12 @@ def read_matlab(filename: pathlib.Path) -> dict[str, Any]:
             if type(v).__name__ == "Group":
                 ret[k] = conv(f"{path}/{k}")  # Nested struct
                 continue
+            matlab_class = v.attrs.get("MATLAB_class", b"")
             v = v[()]  # It's a Numpy array now
-            if v.dtype == "object":
+            if matlab_class == b"char":
+                # Character codes (uint16, as are MATLAB's uint16 arrays - hence the class check)
+                ret[k] = "".join(map(chr, np.asarray(v).T.ravel()))
+            elif v.dtype == "object":
                 # HDF5ObjectReferences are converted into a list of actual pointers.
                 # The isinstance(r, bytes) check excludes vars that are bytearrays
                 # (strings) - r.dtype isn't reliable here since h5py returns plain
@@ -100,7 +106,7 @@ def read_matlab(filename: pathlib.Path) -> dict[str, Any]:
                 ret[k] = [not isinstance(r, bytes) and r and paths.get(f[r].name, f[r].name) for r in v.flat]
             else:
                 # Matrices and other numeric arrays
-                ret[k] = v if v.ndim < 2 else v.swapaxes(-1, -2)
+                ret[k] = v if v.ndim < 2 else v.T
         return ret
 
     paths = {}
@@ -111,8 +117,8 @@ def read_matlab(filename: pathlib.Path) -> dict[str, Any]:
 def mat_value(value: Any) -> Any:  # noqa: ANN401 -- an ndarray, complex ndarray or str, from read_matlab's leaves
     """Converts a leaf from read_matlab to the form the Python processing uses.
 
-    MATLAB stores complex arrays as a compound of real and imaginary parts, and char arrays as uint16
-    codes; both are converted. Numeric arrays are squeezed, as MATLAB has no 1-D arrays.
+    MATLAB stores complex arrays as a compound of real and imaginary parts; they are converted. Numeric arrays
+    are squeezed, as MATLAB has no 1-D arrays; strings (read_matlab's char arrays) pass through.
 
     Args:
         value: A leaf value from read_matlab.
@@ -120,11 +126,11 @@ def mat_value(value: Any) -> Any:  # noqa: ANN401 -- an ndarray, complex ndarray
     Returns:
         A complex ndarray, a str, or the squeezed ndarray.
     """
+    if isinstance(value, str):
+        return value
     arr = np.asarray(value)
     if arr.dtype.names and "real" in arr.dtype.names and "imag" in arr.dtype.names:
         return np.squeeze(arr["real"] + 1j * arr["imag"])
-    if arr.dtype == np.uint16:
-        return "".join(map(chr, arr.ravel()))
     return np.squeeze(arr)
 
 
@@ -195,6 +201,11 @@ def settings_from_reference(ref: dict[str, Any]) -> tuple[ADCPConfig.Params, ADC
         WMAX_error=float(p["WMAX_error"]),
         UMAX=float(p["UMAX"]),
         up_looking=bool(p["UP_LOOKING"]),
+        Cmin=float(p["Cmin"]),
+        # load_raw takes 0 when the config sets none
+        dheading=float(p.get("dheading", 0.0)),
+        dpitch=float(p.get("dpitch", 0.0)),
+        droll=float(p.get("droll", 0.0)),
     )
     weights = ADCPConfig.Weights()
     for name, value in ref["weights_in"].items():
@@ -220,8 +231,8 @@ def dive_netcdf(ref: dict[str, Any], testdata_dir: pathlib.Path = TESTDATA_DIR) 
 
 
 @dataclasses.dataclass
-class PythonRealtime:
-    """The Python realtime processing's state after each stage, for comparison."""
+class PythonDive:
+    """The Python processing's state after each stage, for comparison."""
 
     glider: ADCPFiles.SGData
     gps: ADCPFiles.GPSData
@@ -229,9 +240,59 @@ class PythonRealtime:
     clean: ADCPFiles.ADCPRealtimeData
     D: ADCPFiles.ADCPInverseResults | None
     profile: ADCPFiles.ADCPProfile | None
+    # The raw files (relative to the testdata directory) and what read_nortek made of them, keyed as the
+    # raw_nortek reference: N_<file>_<part>, counted from 1
+    raw_files: list[str] = dataclasses.field(default_factory=list)
+    nortek: dict[str, ADCPRaw.NortekAverage] = dataclasses.field(default_factory=dict)
+    # The raw data loaded (load_raw) and cleaned (None when there are no raw files)
+    raw_load: ADCPFiles.ADCPRealtimeData | None = None
+    raw_clean: ADCPFiles.ADCPRealtimeData | None = None
+    # The raw inverse (None when there is no raw data, or cleaning left too few ensembles) and the time series
+    raw_D: ADCPFiles.ADCPInverseResults | None = None
+    raw_profile: ADCPFiles.ADCPProfile | None = None
+    timeseries: ADCPRaw.NearGliderTimeseries | None = None
 
 
-def run_realtime(ncf_name: pathlib.Path, param: ADCPConfig.Params, weights: ADCPConfig.Weights) -> PythonRealtime:
+def run_raw(
+    result: PythonDive,
+    raw_dir: pathlib.Path,
+    dive: int,
+    testdata_dir: pathlib.Path,
+    param: ADCPConfig.Params,
+    weights: ADCPConfig.Weights,
+) -> None:
+    """Runs the raw processing on one dive, adding each stage's result to ``result``.
+
+    Args:
+        result: The realtime processing's state, filled in further.
+        raw_dir: The directory holding the dive's sc<dive>*/ad2cp.dao files.
+        dive: The dive number.
+        testdata_dir: The directory the file names in the result are relative to.
+        param: Processing parameters, as the realtime run left them (time_limits set).
+        weights: Inverse weights.
+
+    Raises:
+        RuntimeError: The cleaning fails.
+    """
+    files = ADCPRaw.dive_files(raw_dir, dive)
+    for k, filename in enumerate(files, 1):
+        result.raw_files.append(filename.relative_to(testdata_dir).as_posix())
+        for c, part in enumerate(ADCPRaw.read_nortek(filename), 1):
+            result.nortek[f"N_{k}_{c}"] = part
+    adcp = ADCPRaw.load_raw(files, param, result.glider)
+    if adcp is None:
+        return
+    result.raw_load = copy.deepcopy(adcp)
+    if ADCP.CleanADCP(adcp, result.glider, param) is None:
+        raise RuntimeError(f"Cleaning failed for the raw data in {raw_dir}")
+    result.raw_clean = copy.deepcopy(adcp)
+    if not ADCP.enough_for_inverse(adcp):
+        return
+    result.raw_D, result.raw_profile, _, _ = ADCP.Inverse(adcp, result.gps, result.glider, weights, param, None)
+    result.timeseries = ADCPRaw.near_glider_timeseries(result.raw_clean)
+
+
+def run_realtime(ncf_name: pathlib.Path, param: ADCPConfig.Params, weights: ADCPConfig.Weights) -> PythonDive:
     """Runs the realtime processing on one dive as SGADCP does, keeping each stage's result.
 
     Args:
@@ -260,14 +321,14 @@ def run_realtime(ncf_name: pathlib.Path, param: ADCPConfig.Params, weights: ADCP
         raise RuntimeError(f"Cleaning failed for {ncf_name}")
     clean = copy.deepcopy(adcp)
     if not ADCP.enough_for_inverse(adcp):
-        return PythonRealtime(glider=glider, gps=gps, files=files, clean=clean, D=None, profile=None)
+        return PythonDive(glider=glider, gps=gps, files=files, clean=clean, D=None, profile=None)
     D, profile, _, _ = ADCP.Inverse(adcp, gps, glider, weights, param, None)
-    return PythonRealtime(glider=glider, gps=gps, files=files, clean=clean, D=D, profile=profile)
+    return PythonDive(glider=glider, gps=gps, files=files, clean=clean, D=D, profile=profile)
 
 
 # A comparison: the MATLAB variable (dotted path in the stage's reference file), the Python value, and the
 # tolerances (rtol, atol) when the defaults don't fit
-type Accessor = Callable[[PythonRealtime], Any]
+type Accessor = Callable[[PythonDive], Any]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -302,11 +363,39 @@ _D_VARS = (
     "Wocn_solution",
 )
 
-def _inverse(r: PythonRealtime) -> tuple[ADCPFiles.ADCPInverseResults, ADCPFiles.ADCPProfile]:
-    """The inverse's results, for the realtime_inverse accessors (compare_stage checks they exist first).
+def _raw(r: PythonDive, stage: str) -> ADCPFiles.ADCPRealtimeData:
+    """The loaded or cleaned raw data, for the raw stages' accessors.
 
     Args:
         r: The Python processing's state.
+        stage: raw_load or raw_clean.
+
+    Returns:
+        The data.
+
+    Raises:
+        ValueError: Python found no raw data.
+    """
+    adcp = r.raw_load if stage == "raw_load" else r.raw_clean
+    if adcp is None:
+        raise ValueError(f"no Python {stage}")
+    return adcp
+
+
+# The raw data's MATLAB names, where they differ from the Python ones
+_RAW_NAMES = {"Heading": "heading", "Pitch": "pitch", "Roll": "roll", "CellSize": "cellSize"}
+_RAW_LOAD_VARS = (
+    "U", "V", "W", "Z", "Z0", "time", "TiltFactor", "TiltFactor_ad2cp", "C", "A", "Ux", "Uy", "Uz",
+    "Heading", "Pitch", "Roll", "Svel", "Range", "CellSize",
+)  # fmt: skip
+
+
+def _inverse(r: PythonDive, raw: bool = False) -> tuple[ADCPFiles.ADCPInverseResults, ADCPFiles.ADCPProfile]:
+    """The inverse's results, for the inverse stages' accessors (compare_stage checks they exist first).
+
+    Args:
+        r: The Python processing's state.
+        raw: The raw data's inverse, not the realtime one.
 
     Returns:
         D and profile.
@@ -314,9 +403,52 @@ def _inverse(r: PythonRealtime) -> tuple[ADCPFiles.ADCPInverseResults, ADCPFiles
     Raises:
         ValueError: The inverse wasn't run.
     """
-    if r.D is None or r.profile is None:
+    D, profile = (r.raw_D, r.raw_profile) if raw else (r.D, r.profile)
+    if D is None or profile is None:
         raise ValueError("no Python inverse")
-    return r.D, r.profile
+    return D, profile
+
+
+def _timeseries(r: PythonDive) -> ADCPRaw.NearGliderTimeseries:
+    """The near-glider time series, for the raw_inverse accessors.
+
+    Args:
+        r: The Python processing's state.
+
+    Returns:
+        The time series.
+
+    Raises:
+        ValueError: The raw inverse wasn't run.
+    """
+    if r.timeseries is None:
+        raise ValueError("no Python time series")
+    return r.timeseries
+
+
+def _inverse_vars(raw: bool) -> tuple[StageVar, ...]:
+    """The inverse stage's variables: D (variables_for_plots) and the profile (ad2cp_inv).
+
+    Args:
+        raw: The raw inverse's, not the realtime one's.
+
+    Returns:
+        The variables, compared to the solver's rounding (INVERSE_ATOL).
+    """
+    return (
+        *(
+            _var(
+                f"variables_for_plots.D.{name}",
+                lambda r, name=name: getattr(_inverse(r, raw)[0], name),
+                atol=INVERSE_ATOL,
+            )
+            for name in _D_VARS
+        ),
+        _var("ad2cp_inv.profile_z", lambda r: _inverse(r, raw)[1].z, atol=INVERSE_ATOL),
+        _var("ad2cp_inv.profile_uocn", lambda r: np.real(_inverse(r, raw)[1].UVocn), atol=INVERSE_ATOL),
+        _var("ad2cp_inv.profile_vocn", lambda r: np.imag(_inverse(r, raw)[1].UVocn), atol=INVERSE_ATOL),
+        _var("ad2cp_inv.profile_wocn", lambda r: _inverse(r, raw)[1].Wocn, atol=INVERSE_ATOL),
+    )
 
 
 STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
@@ -347,19 +479,23 @@ STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
         _var(f"adcp_realtime.{name}", lambda r, name=name: getattr(r.clean, name))
         for name in ("time", "Z0", "Z", "U0", "V0", "W0", "U", "V", "W")
     ),
-    "realtime_inverse": (
-        *(
+    **{
+        stage: tuple(
             _var(
-                f"variables_for_plots.D.{name}",
-                lambda r, name=name: getattr(_inverse(r)[0], name),
-                atol=INVERSE_ATOL,
+                f"adcp_raw.{name}",
+                lambda r, name=name, stage=stage: getattr(_raw(r, stage), _RAW_NAMES.get(name, name)),
             )
-            for name in _D_VARS
+            for name in _RAW_LOAD_VARS + (("U0", "V0", "W0") if stage == "raw_clean" else ())
+        )
+        for stage in ("raw_load", "raw_clean")
+    },
+    "realtime_inverse": _inverse_vars(raw=False),
+    "raw_inverse": (
+        *_inverse_vars(raw=True),
+        *(
+            _var(f"timeseries_adcp.{name}", lambda r, name=name: _timeseries(r)[name])
+            for name in ("time", "Ux", "Uy", "Uz")
         ),
-        _var("ad2cp_inv.profile_z", lambda r: _inverse(r)[1].z, atol=INVERSE_ATOL),
-        _var("ad2cp_inv.profile_uocn", lambda r: np.real(_inverse(r)[1].UVocn), atol=INVERSE_ATOL),
-        _var("ad2cp_inv.profile_vocn", lambda r: np.imag(_inverse(r)[1].UVocn), atol=INVERSE_ATOL),
-        _var("ad2cp_inv.profile_wocn", lambda r: _inverse(r)[1].Wocn, atol=INVERSE_ATOL),
     ),
 }
 
@@ -431,17 +567,55 @@ def compare_arrays(
     )
 
 
-def compare_stage(ref: dict[str, Any], result: PythonRealtime, stage: str) -> list[Mismatch]:
+def _compare_nortek(ref: dict[str, Any], result: PythonDive) -> list[Mismatch]:
+    """Compares the raw_nortek stage: the files, then every field of each part's Average ensembles.
+
+    Args:
+        ref: The raw_nortek reference file contents.
+        result: The Python processing's state.
+
+    Returns:
+        The variables that differ; empty when the stage matches.
+    """
+    mismatches = []
+    mat_files = mat_value(ref["files"]).split(";")
+    if mat_files != result.raw_files:
+        mismatches.append(Mismatch("files", f"python {result.raw_files}, matlab {mat_files}"))
+    mat_parts = sorted(k for k in ref if k.startswith("N_"))
+    for extra in sorted(set(result.nortek) - set(mat_parts)):
+        mismatches.append(Mismatch(extra, "not in the reference"))
+    for part in mat_parts:
+        if part not in result.nortek:
+            mismatches.append(Mismatch(part, "not read by Python"))
+            continue
+        for name, value in ref[part]["Average"].items():
+            path = f"{part}.Average.{name}"
+            if name not in result.nortek[part]:
+                mismatches.append(Mismatch(path, "no Python counterpart"))
+                continue
+            mismatch = compare_arrays(path, result.nortek[part][name], mat_value(value))
+            if mismatch is not None:
+                mismatches.append(mismatch)
+    return mismatches
+
+
+def compare_stage(ref: dict[str, Any], result: PythonDive, stage: str) -> list[Mismatch]:
     """Compares one stage's variables.
 
     Args:
         ref: The stage's reference file contents.
         result: The Python processing's state.
-        stage: The stage name (a key of STAGE_VARS).
+        stage: The stage name (one of STAGES).
 
     Returns:
         The variables that differ; empty when the stage matches.
     """
+    if stage == "raw_nortek":
+        return _compare_nortek(ref, result)
+    if stage in ("raw_load", "raw_clean") and getattr(result, stage) is None:
+        return [Mismatch(stage, "MATLAB has raw data; Python found none")]
+    if stage == "raw_inverse" and result.raw_D is None:
+        return [Mismatch("inverse", "MATLAB ran it; Python didn't (no raw data, or too few ensembles after cleaning)")]
     if stage == "realtime_inverse" and result.D is None:
         return [Mismatch("inverse", "MATLAB ran it; Python skipped it (too few ensembles after cleaning)")]
     mismatches = []
@@ -460,7 +634,7 @@ def compare_stage(ref: dict[str, Any], result: PythonRealtime, stage: str) -> li
 def compare_fixture(
     fixture: str, ref_dir: pathlib.Path = REF_DIR, testdata_dir: pathlib.Path = TESTDATA_DIR
 ) -> dict[str, list[Mismatch]]:
-    """Runs the Python realtime processing on a fixture dive and compares every realtime stage.
+    """Runs the Python processing on a fixture dive and compares every stage.
 
     Args:
         fixture: The fixture label.
@@ -468,13 +642,15 @@ def compare_fixture(
         testdata_dir: The testdata directory holding the fixture's input files.
 
     Returns:
-        For each realtime stage that has a reference file, the variables that differ.
+        For each stage that has a reference file, the variables that differ.
     """
     files_ref = read_reference(fixture, "realtime_files", ref_dir)
     param, weights = settings_from_reference(files_ref)
     result = run_realtime(dive_netcdf(files_ref, testdata_dir), param, weights)
+    raw_dir = testdata_dir / mat_value(files_ref["ref_info"]["input_dir"])
+    run_raw(result, raw_dir, int(mat_value(files_ref["glider"]["dive"])), testdata_dir, param, weights)
     report = {}
-    for stage in REALTIME_STAGES:
+    for stage in STAGES:
         if (ref_dir / f"{fixture}_{stage}.mat").exists():
             ref = files_ref if stage == "realtime_files" else read_reference(fixture, stage, ref_dir)
             report[stage] = compare_stage(ref, result, stage)

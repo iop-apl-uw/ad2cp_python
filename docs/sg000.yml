@@ -27,6 +27,12 @@ params:
   UMAX: 0.5
   # Is the ADCP mounted upward or downward looking
   up_looking: True
+  # Raw processing only: minimum beam correlation (percent) - bins below it are dropped
+  Cmin: 20.0
+  # Raw processing only: mission-long corrections added to the heading, pitch and roll (degrees)
+  dheading: 0.0
+  dpitch: 0.0
+  droll: 0.0
   # The next dive's GPS2 (its last fix before diving) closes this dive's GPS window, adding the surface
   # drift after the dive: 0 - not used; 1 - used when the next dive's netCDF file exists (so in real time a
   # dive goes without it); 2 - as 1, and the basestation redoes dive N-1 when dive N arrives, so each dive

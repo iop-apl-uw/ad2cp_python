@@ -86,6 +86,12 @@ class Params(ExtendedDataClass.ExtendedDataClass):
     # For coordinateSystem==1 (instrument frame) realtime data, use the glider's own
     # compass (heading/pitch/roll) instead of the ADCP's, before transforming to Earth frame.
     use_glider_compass: bool = field(default=True)
+    # Raw processing: minimum beam correlation (percent) - bins below it are dropped (ad2cp_matlab's param.Cmin)
+    Cmin: float = field(default=20.0)
+    # Raw processing: mission-long corrections added to the heading, pitch and roll, in degrees
+    dheading: float = field(default=0.0)
+    dpitch: float = field(default=0.0)
+    droll: float = field(default=0.0)
     # The next dive's GPS2 (its last fix before diving) closes this dive's GPS window, so the surface drift
     # after the dive is in the solution: 0 - not used (as ad2cp_matlab 2024d - 2026-12, a bug per Luc);
     # 1 - used when the next dive's netCDF file exists; 2 - as 1, and BaseADCP also redoes dive N-1 when it
