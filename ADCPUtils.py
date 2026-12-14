@@ -228,6 +228,24 @@ def latlon2xy(ll: NDArray[np.complex128], ll0: np.complex128) -> NDArray[np.comp
     return xy * 1e-3
 
 
+def unwrap(phase: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Unwraps phase angles as MATLAB's unwrap does: NaNs are skipped, not spread.
+
+    np.unwrap turns everything after a NaN into NaN; MATLAB unwraps the finite values across it and leaves the
+    NaN in place. (A single NaN in a dive's eng_head made the flight-model velocity NaN for the rest of the dive.)
+
+    Args:
+        phase: Angles, in radians.
+
+    Returns:
+        The unwrapped angles, NaN where ``phase`` is NaN.
+    """
+    out = np.array(phase, dtype=np.float64)
+    finite = np.isfinite(out)
+    out[finite] = np.unwrap(out[finite])
+    return out
+
+
 def IT_sg_interp_AP(
     x: NDArray[np.float64], y: NDArray[np.complex128], xi: NDArray[np.float64]
 ) -> NDArray[np.complex128]:
@@ -275,7 +293,7 @@ def IT_sg_interp_AP(
     # yi = Ai.*exp(1i*Pi);
 
     # Phase - a little more tricky
-    P = np.unwrap(np.angle(y[ii]))
+    P = unwrap(np.angle(y[ii]))
     if np.shape(x[ii])[0] == 1:
         Pi = P[ii]
     else:

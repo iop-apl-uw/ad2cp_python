@@ -275,3 +275,22 @@ def test_create_nc_var_scalar_nan_written_as_fill_value(tmp_path: pathlib.Path):
         assert np.ma.is_masked(var[...])
         var.set_auto_mask(False)
         assert var[...] == var_meta["dz"].nc_attribs.FillValue
+
+
+def test_unwrap_skips_nans_as_matlab_does():
+    # MATLAB R2023b: unwrap([NaN 0 3 NaN 6.5 NaN NaN 10 1 -2 NaN 4 NaN])
+    phase = np.array([np.nan, 0, 3, np.nan, 6.5, np.nan, np.nan, 10, 1, -2, np.nan, 4, np.nan])
+    matlab = [np.nan, 0, 3, np.nan, 0.216814692820414, np.nan, np.nan, -2.56637061435917, -5.28318530717959,
+              -8.28318530717959, np.nan, -8.56637061435917, np.nan]
+    np.testing.assert_allclose(ADCPUtils.unwrap(phase), matlab, rtol=1e-14, atol=1e-14)
+
+
+def test_course_interp_heading_after_a_nan_heading_is_kept():
+    # One NaN heading (sg180 SMODE2 dive 74's eng_head) made every later interpolated heading NaN
+    time = np.arange(10.0)
+    heading = np.array([350.0, 355, 0, 5, np.nan, 15, 20, 25, 30, 35])
+    new_time = np.arange(0.5, 9.0)
+    result = ADCPUtils.course_interp(time, heading, new_time)
+    assert np.isnan(result[3:5]).all()  # the two intervals touching the NaN
+    np.testing.assert_allclose(result[5:], [17.5, 22.5, 27.5, 32.5])
+    np.testing.assert_allclose(result[:3], [352.5, 357.5, 2.5])

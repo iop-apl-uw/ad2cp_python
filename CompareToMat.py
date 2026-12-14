@@ -222,8 +222,8 @@ class PythonRealtime:
     gps: ADCPFiles.GPSData
     files: ADCPFiles.ADCPRealtimeData
     clean: ADCPFiles.ADCPRealtimeData
-    D: ADCPFiles.ADCPInverseResults
-    profile: ADCPFiles.ADCPProfile
+    D: ADCPFiles.ADCPInverseResults | None
+    profile: ADCPFiles.ADCPProfile | None
 
 
 def run_realtime(ncf_name: pathlib.Path, param: ADCPConfig.Params, weights: ADCPConfig.Weights) -> PythonRealtime:
@@ -235,7 +235,8 @@ def run_realtime(ncf_name: pathlib.Path, param: ADCPConfig.Params, weights: ADCP
         weights: Inverse weights.
 
     Returns:
-        The state after loading (files), cleaning (clean) and the inverse (D, profile).
+        The state after loading (files), cleaning (clean) and the inverse (D, profile; None when cleaning
+        left too few ensembles for it, as SGADCP skips it).
 
     Raises:
         RuntimeError: The file can't be opened or the cleaning fails.
@@ -253,6 +254,8 @@ def run_realtime(ncf_name: pathlib.Path, param: ADCPConfig.Params, weights: ADCP
     if ADCP.CleanADCP(adcp, glider, param) is None:
         raise RuntimeError(f"Cleaning failed for {ncf_name}")
     clean = copy.deepcopy(adcp)
+    if not ADCP.enough_for_inverse(adcp):
+        return PythonRealtime(glider=glider, gps=gps, files=files, clean=clean, D=None, profile=None)
     D, profile, _, _ = ADCP.Inverse(adcp, gps, glider, weights, param, None)
     return PythonRealtime(glider=glider, gps=gps, files=files, clean=clean, D=D, profile=profile)
 
@@ -294,6 +297,23 @@ _D_VARS = (
     "Wocn_solution",
 )
 
+def _inverse(r: PythonRealtime) -> tuple[ADCPFiles.ADCPInverseResults, ADCPFiles.ADCPProfile]:
+    """The inverse's results, for the realtime_inverse accessors (compare_stage checks they exist first).
+
+    Args:
+        r: The Python processing's state.
+
+    Returns:
+        D and profile.
+
+    Raises:
+        ValueError: The inverse wasn't run.
+    """
+    if r.D is None or r.profile is None:
+        raise ValueError("no Python inverse")
+    return r.D, r.profile
+
+
 STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
     "realtime_files": (
         _var("glider.ctd_depth", lambda r: r.glider.ctd_depth),
@@ -323,11 +343,14 @@ STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
         for name in ("time", "Z0", "Z", "U0", "V0", "W0", "U", "V", "W")
     ),
     "realtime_inverse": (
-        *(_var(f"variables_for_plots.D.{name}", lambda r, name=name: getattr(r.D, name)) for name in _D_VARS),
-        _var("ad2cp_inv.profile_z", lambda r: r.profile.z),
-        _var("ad2cp_inv.profile_uocn", lambda r: np.real(r.profile.UVocn)),
-        _var("ad2cp_inv.profile_vocn", lambda r: np.imag(r.profile.UVocn)),
-        _var("ad2cp_inv.profile_wocn", lambda r: r.profile.Wocn),
+        *(
+            _var(f"variables_for_plots.D.{name}", lambda r, name=name: getattr(_inverse(r)[0], name))
+            for name in _D_VARS
+        ),
+        _var("ad2cp_inv.profile_z", lambda r: _inverse(r)[1].z),
+        _var("ad2cp_inv.profile_uocn", lambda r: np.real(_inverse(r)[1].UVocn)),
+        _var("ad2cp_inv.profile_vocn", lambda r: np.imag(_inverse(r)[1].UVocn)),
+        _var("ad2cp_inv.profile_wocn", lambda r: _inverse(r)[1].Wocn),
     ),
 }
 
@@ -410,6 +433,8 @@ def compare_stage(ref: dict[str, Any], result: PythonRealtime, stage: str) -> li
     Returns:
         The variables that differ; empty when the stage matches.
     """
+    if stage == "realtime_inverse" and result.D is None:
+        return [Mismatch("inverse", "MATLAB ran it; Python skipped it (too few ensembles after cleaning)")]
     mismatches = []
     for var in STAGE_VARS[stage]:
         try:

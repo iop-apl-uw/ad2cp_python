@@ -495,8 +495,8 @@ def main(
             ds.close()
             continue
 
-        if not adcp_realtime.U.size:
-            log_error("No ADCP data left after data cleaning - bailing out")
+        if not ADCP.enough_for_inverse(adcp_realtime):
+            ds.close()
             continue
 
         # Perfrom inverse

@@ -135,6 +135,19 @@ def test_run_realtime_failed_clean_raises(monkeypatch: pytest.MonkeyPatch):
         CompareToMat.run_realtime(CompareToMat.dive_netcdf(ref), *CompareToMat.settings_from_reference(ref))
 
 
+def test_run_realtime_too_few_ensembles_skips_the_inverse(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(CompareToMat.ADCP, "enough_for_inverse", lambda *args: False)
+    ref = _reference_settings()
+    result = CompareToMat.run_realtime(CompareToMat.dive_netcdf(ref), *CompareToMat.settings_from_reference(ref))
+    assert result.D is None
+    assert result.profile is None
+    # MATLAB ran the inverse, Python didn't: one mismatch for the stage, and the accessors refuse
+    [mismatch] = CompareToMat.compare_stage({}, result, "realtime_inverse")
+    assert mismatch.reason.startswith("MATLAB ran it; Python skipped it")
+    with pytest.raises(ValueError, match="no Python inverse"):
+        CompareToMat._inverse(result)
+
+
 def _reference_settings() -> dict:
     return CompareToMat.read_reference(CompareToMat.list_fixtures()[0], "realtime_files")
 

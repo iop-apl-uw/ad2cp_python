@@ -50,6 +50,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The inverse's least-squares solve (lsqr) could stop at its iteration limit before converging (sg135
+  NORSE_Sep21 and several SMODE2 dives: velocities off by up to 10 m/s, with an "lsqr stopped early" warning).
+  The limit is now 20x the unknowns; those dives match ad2cp_matlab.
+- One NaN in a dive's `eng_head` made the flight-model velocity NaN for the rest of the dive: the heading
+  interpolation's phase unwrap spread the NaN. `ADCPUtils.unwrap` skips NaNs as MATLAB's unwrap does.
+- A dive that cleaning leaves with fewer than three ADCP ensembles (e.g. corrupt realtime velocities, all over
+  `UMAX`) skips the inverse with a warning, as ad2cp_matlab does (`ADCP.enough_for_inverse`). SGADCP logged a
+  traceback for it, the basestation extension checked only for none left, and CompareToMat failed.
 - The sound-speed correction in CleanADCP was a no-op: the ADCP's own sound speed was overwritten with the
   glider's before the ratio was taken, so velocities were never rescaled.
 - A scalar NaN is written to netCDF as the variable's FillValue (`CreateNCVar`); the NaN check never matched.

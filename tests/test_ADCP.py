@@ -203,6 +203,27 @@ def test_clean_adcp_warns_when_deeper_than_depth_max_but_keeps_the_data(capsys: 
         np.testing.assert_array_equal(limited[var_n], unlimited[var_n])
 
 
+@pytest.mark.parametrize("n_ens,enough", [(0, False), (2, False), (3, True)])
+def test_enough_for_inverse_needs_three_ensembles(n_ens: int, enough: bool, capsys: pytest.CaptureFixture[str]):
+    # As ad2cp_matlab_processing.m: the inverse runs only when cleaning left more than two ensembles
+    cleaned, _gps, _glider, _param = _load_cleaned()
+    cleaned.U = cleaned.U[:, :n_ens]
+    assert ADCP.enough_for_inverse(cleaned) is enough
+    assert ("no inverse for this dive" in capsys.readouterr().err) is not enough
+
+
+def test_enough_for_inverse_corrupt_velocities_cleaned_away(capsys: pytest.CaptureFixture[str]):
+    # sg180 SMODE2 from dive 162: realtime velocities of ~1e255 - UMAX removes every ensemble, so the dive is
+    # skipped with a warning (the inverse used to fail on the empty data)
+    adcp_realtime, glider, _gps, param = _load_raw()
+    adcp_realtime.U[:] = 1e255
+    cleaned = ADCP.CleanADCP(adcp_realtime, glider, param)
+    assert cleaned is not None
+    assert cleaned.U.shape[1] == 0
+    assert not ADCP.enough_for_inverse(cleaned)
+    assert "0 ADCP ensemble(s) left after cleaning" in capsys.readouterr().err
+
+
 def test_inverse_populates_inverse_tmp_debug_dict():
     cleaned, gps, glider, param = _load_cleaned()
     weights = ADCPConfig.Weights()
@@ -268,6 +289,22 @@ def test_solve_matches_a_direct_least_squares_solve():
     b = rng.standard_normal(40)
     m = ADCP._solve(sp.sparse.csr_array(a), b, "Test")
     np.testing.assert_allclose(m, np.linalg.lstsq(a, b, rcond=None)[0], rtol=1e-12, atol=1e-14)
+
+
+def test_solve_converges_beyond_lsqrs_default_iteration_limit():
+    # lsqr's default limit (2 x unknowns) stopped short on real dives (sg135 NORSE_Sep21 dive 25, off by up to
+    # 10 m/s). A system with condition number 1e4 that needs more: the default fails, _solve doesn't.
+    rng = np.random.default_rng(0)
+    n = 60
+    u, _ = np.linalg.qr(rng.standard_normal((2 * n, n)))
+    v, _ = np.linalg.qr(rng.standard_normal((n, n)))
+    a = u @ np.diag(np.logspace(0, -4, n)) @ v.T
+    b = rng.standard_normal(2 * n)
+    expected = np.linalg.lstsq(a, b, rcond=None)[0]
+    tol = {"atol": ADCP.LSQR_TOL, "btol": ADCP.LSQR_TOL, "conlim": ADCP.LSQR_CONLIM}
+    assert sp.sparse.linalg.lsqr(sp.sparse.csr_array(a), b, **tol)[1] == 7  # the default stops at its limit
+    m = ADCP._solve(sp.sparse.csr_array(a), b, "Test")
+    np.testing.assert_allclose(m, expected, rtol=1e-9, atol=1e-9)
 
 
 def test_solve_warns_when_lsqr_stops_early(monkeypatch: pytest.MonkeyPatch):

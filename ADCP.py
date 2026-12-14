@@ -252,6 +252,32 @@ def CleanADCP(
     return adcp
 
 
+# ad2cp_matlab_processing.m runs the inverse only when the cleaned data has more than two ensembles
+MIN_ENSEMBLES = 3
+
+
+def enough_for_inverse(adcp: ADCPFiles.ADCPRealtimeData) -> bool:
+    """Checks that cleaning left enough ADCP ensembles for the inverse, as ad2cp_matlab does.
+
+    A dive can lose every ensemble to cleaning (e.g. corrupt realtime velocities, all over UMAX); MATLAB then
+    skips the inverse, and so does Python, with a warning rather than an error.
+
+    Args:
+        adcp: The cleaned realtime ADCP data.
+
+    Returns:
+        True when there are at least MIN_ENSEMBLES ensembles.
+    """
+    n_ens = adcp.U.shape[1] if adcp.U.ndim == 2 else 0
+    if n_ens < MIN_ENSEMBLES:
+        log_warning(
+            f"{n_ens} ADCP ensemble(s) left after cleaning (the inverse needs {MIN_ENSEMBLES}) - "
+            "no inverse for this dive"
+        )
+        return False
+    return True
+
+
 def _dense_b_list(b_vars: list) -> list[np.ndarray]:
     """Builds the right-hand side pieces for lsqr from an inverse's constraint vectors.
 
@@ -278,6 +304,9 @@ def _dense_b_list(b_vars: list) -> list[np.ndarray]:
 # up to ~1e-4 m/s, while 1e-15 brings it to MATLAB's answer for a few more iterations (a few ms a dive).
 LSQR_TOL = 1e-15
 LSQR_CONLIM = 1e12
+# lsqr's iteration limit, as a multiple of the unknowns. Its default (2x) stops short on some dives (sg135 NORSE_Sep21
+# dive 25: ~5x needed, the horizontal solution off by up to 10 m/s at 2x); 20x leaves room, and costs only when needed.
+LSQR_ITER_LIM_FACTOR = 20
 
 
 def _solve(A: sp.sparse.csr_array, B: np.ndarray, which: str) -> np.ndarray:
@@ -291,7 +320,9 @@ def _solve(A: sp.sparse.csr_array, B: np.ndarray, which: str) -> np.ndarray:
     Returns:
         The solution ``M``.
     """
-    M, istop, itn = sp.sparse.linalg.lsqr(A, B, atol=LSQR_TOL, btol=LSQR_TOL, conlim=LSQR_CONLIM)[:3]
+    M, istop, itn = sp.sparse.linalg.lsqr(
+        A, B, atol=LSQR_TOL, btol=LSQR_TOL, conlim=LSQR_CONLIM, iter_lim=LSQR_ITER_LIM_FACTOR * A.shape[1]
+    )[:3]
     # istop 1/2: solved to the tolerances; 4/5: solved to machine precision. 3/6: condition limit; 7: iteration limit
     if istop in (3, 6, 7):
         log_warning(f"{which} inverse: lsqr stopped early (istop {istop}, {itn} iterations) - results less certain")
