@@ -30,7 +30,7 @@ params:
   # The next dive's GPS2 (its last fix before diving) closes this dive's GPS window, adding the surface
   # drift after the dive: 0 - not used; 1 - used when the next dive's netCDF file exists (so in real time a
   # dive goes without it); 2 - as 1, and the basestation redoes dive N-1 when dive N arrives, so each dive
-  # gets the fix one dive later (its per-dive plots aren't remade; the mission ADCP file and plots are).
+  # gets the fix one dive later (with a current basestation, its per-dive plots etc. are remade too).
   next_dive_gps: 2
   
 weights:

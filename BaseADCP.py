@@ -409,7 +409,8 @@ def main(
         dive_nc_file_names: Dive netCDF files to process. If None, collected from
             ``base_opts.mission_dir`` or ``nc_files_created``.
         nc_files_created: Dive netCDF files created by MakeDiveProfiles in this run,
-            when called as an extension.
+            when called as an extension. In/out: with next_dive_gps 2, the previous dive's file, once
+            redone, is appended, so the basestation gives it the per-dive steps (plots, parquet, ...) too.
         processed_other_files: Unused; accepted for basestation extension interface consistency.
         known_mailer_tags: Unused; accepted for basestation extension interface consistency.
         known_ftp_tags: Unused; accepted for basestation extension interface consistency.
@@ -461,9 +462,13 @@ def main(
 
     var_meta = ADCPConfig.LoadVarMeta(base_opts.adcp_var_meta_file)
 
+    # The previous dives redone here, reported back through nc_files_created
+    redone: set[pathlib.Path] = set()
     if param.next_dive_gps == 2 and nc_files_created is not None:
         # In real time: dive N-1 was processed before dive N's file (and its GPS2) existed - redo it
+        given = {pathlib.Path(f) for f in nc_files_created}
         dive_nc_file_names = with_previous_dives(dive_nc_file_names)
+        redone = {f for f in dive_nc_file_names if f not in given}
 
     for dive_nc_file_name in dive_nc_file_names:
         # TODO - remove when collect_nc_perdive_files is converted to pathlib
@@ -637,6 +642,8 @@ def main(
         dso.sync()
         dso.close()
         shutil.move(tmp_filename, dive_nc_file_name)
+        if dive_nc_file_name in redone and nc_files_created is not None:
+            nc_files_created.append(dive_nc_file_name)
 
     return 0
 

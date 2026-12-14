@@ -185,10 +185,11 @@ def test_extension_redoes_the_previous_dive_only_with_next_dive_gps_2(tmp_path: 
     cfg = tmp_path / "adcp.yml"
     cfg.write_text(f"params:\n  next_dive_gps: {next_dive_gps}\n")
     # As MakeDiveProfiles calls it, with dive 101 just made
+    nc_files_created = [mission_dir / "p1710101.nc"]
     assert (
         BaseADCP.main(
             ["--mission_dir", str(mission_dir), "--adcp_config_file", str(cfg)],
-            nc_files_created=[mission_dir / "p1710101.nc"],
+            nc_files_created=nc_files_created,
         )
         == 0
     )
@@ -200,3 +201,6 @@ def test_extension_redoes_the_previous_dive_only_with_next_dive_gps_2(tmp_path: 
                 gps2 = float(nxt["log_gps_time"].values[1])
             assert float(ds["ad2cp_param_time_limits"].values[1]) == pytest.approx(gps2, abs=0.01)
     assert redone == (next_dive_gps == 2)
+    # The redone dive is reported back, so the basestation plots it etc. too
+    expected = ["p1710101.nc", "p1710100.nc"] if next_dive_gps == 2 else ["p1710101.nc"]
+    assert [f.name for f in nc_files_created] == expected
