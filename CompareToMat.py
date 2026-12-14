@@ -58,10 +58,9 @@ import ADCPUtils
 TESTDATA_DIR = pathlib.Path(__file__).parent / "testdata"
 REF_DIR = TESTDATA_DIR / "matlab_ref"
 
-# The stages, in processing order. The raw stages run only for fixtures with raw files (sc<dive>*/ad2cp.dao);
-# raw_inverse is in the reference files too, compared once its port is done.
+# The stages, in processing order. The raw stages run only for fixtures with raw files (sc<dive>*/ad2cp.dao).
 REALTIME_STAGES = ("realtime_files", "realtime_clean", "realtime_inverse")
-RAW_STAGES = ("raw_nortek", "raw_load", "raw_clean")
+RAW_STAGES = ("raw_nortek", "raw_load", "raw_clean", "raw_inverse")
 STAGES = REALTIME_STAGES + RAW_STAGES
 
 # Default tolerances: np.isclose(py, mat, rtol, atol) - pure arithmetic agrees to rounding
@@ -248,6 +247,10 @@ class PythonDive:
     # The raw data loaded (load_raw) and cleaned (None when there are no raw files)
     raw_load: ADCPFiles.ADCPRealtimeData | None = None
     raw_clean: ADCPFiles.ADCPRealtimeData | None = None
+    # The raw inverse (None when there is no raw data, or cleaning left too few ensembles) and the time series
+    raw_D: ADCPFiles.ADCPInverseResults | None = None
+    raw_profile: ADCPFiles.ADCPProfile | None = None
+    timeseries: ADCPRaw.NearGliderTimeseries | None = None
 
 
 def run_raw(
@@ -256,6 +259,7 @@ def run_raw(
     dive: int,
     testdata_dir: pathlib.Path,
     param: ADCPConfig.Params,
+    weights: ADCPConfig.Weights,
 ) -> None:
     """Runs the raw processing on one dive, adding each stage's result to ``result``.
 
@@ -265,6 +269,7 @@ def run_raw(
         dive: The dive number.
         testdata_dir: The directory the file names in the result are relative to.
         param: Processing parameters, as the realtime run left them (time_limits set).
+        weights: Inverse weights.
 
     Raises:
         RuntimeError: The cleaning fails.
@@ -280,7 +285,11 @@ def run_raw(
     result.raw_load = copy.deepcopy(adcp)
     if ADCP.CleanADCP(adcp, result.glider, param) is None:
         raise RuntimeError(f"Cleaning failed for the raw data in {raw_dir}")
-    result.raw_clean = adcp
+    result.raw_clean = copy.deepcopy(adcp)
+    if not ADCP.enough_for_inverse(adcp):
+        return
+    result.raw_D, result.raw_profile, _, _ = ADCP.Inverse(adcp, result.gps, result.glider, weights, param, None)
+    result.timeseries = ADCPRaw.near_glider_timeseries(result.raw_clean)
 
 
 def run_realtime(ncf_name: pathlib.Path, param: ADCPConfig.Params, weights: ADCPConfig.Weights) -> PythonDive:
@@ -381,11 +390,12 @@ _RAW_LOAD_VARS = (
 )  # fmt: skip
 
 
-def _inverse(r: PythonDive) -> tuple[ADCPFiles.ADCPInverseResults, ADCPFiles.ADCPProfile]:
-    """The inverse's results, for the realtime_inverse accessors (compare_stage checks they exist first).
+def _inverse(r: PythonDive, raw: bool = False) -> tuple[ADCPFiles.ADCPInverseResults, ADCPFiles.ADCPProfile]:
+    """The inverse's results, for the inverse stages' accessors (compare_stage checks they exist first).
 
     Args:
         r: The Python processing's state.
+        raw: The raw data's inverse, not the realtime one.
 
     Returns:
         D and profile.
@@ -393,9 +403,52 @@ def _inverse(r: PythonDive) -> tuple[ADCPFiles.ADCPInverseResults, ADCPFiles.ADC
     Raises:
         ValueError: The inverse wasn't run.
     """
-    if r.D is None or r.profile is None:
+    D, profile = (r.raw_D, r.raw_profile) if raw else (r.D, r.profile)
+    if D is None or profile is None:
         raise ValueError("no Python inverse")
-    return r.D, r.profile
+    return D, profile
+
+
+def _timeseries(r: PythonDive) -> ADCPRaw.NearGliderTimeseries:
+    """The near-glider time series, for the raw_inverse accessors.
+
+    Args:
+        r: The Python processing's state.
+
+    Returns:
+        The time series.
+
+    Raises:
+        ValueError: The raw inverse wasn't run.
+    """
+    if r.timeseries is None:
+        raise ValueError("no Python time series")
+    return r.timeseries
+
+
+def _inverse_vars(raw: bool) -> tuple[StageVar, ...]:
+    """The inverse stage's variables: D (variables_for_plots) and the profile (ad2cp_inv).
+
+    Args:
+        raw: The raw inverse's, not the realtime one's.
+
+    Returns:
+        The variables, compared to the solver's rounding (INVERSE_ATOL).
+    """
+    return (
+        *(
+            _var(
+                f"variables_for_plots.D.{name}",
+                lambda r, name=name: getattr(_inverse(r, raw)[0], name),
+                atol=INVERSE_ATOL,
+            )
+            for name in _D_VARS
+        ),
+        _var("ad2cp_inv.profile_z", lambda r: _inverse(r, raw)[1].z, atol=INVERSE_ATOL),
+        _var("ad2cp_inv.profile_uocn", lambda r: np.real(_inverse(r, raw)[1].UVocn), atol=INVERSE_ATOL),
+        _var("ad2cp_inv.profile_vocn", lambda r: np.imag(_inverse(r, raw)[1].UVocn), atol=INVERSE_ATOL),
+        _var("ad2cp_inv.profile_wocn", lambda r: _inverse(r, raw)[1].Wocn, atol=INVERSE_ATOL),
+    )
 
 
 STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
@@ -436,19 +489,13 @@ STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
         )
         for stage in ("raw_load", "raw_clean")
     },
-    "realtime_inverse": (
+    "realtime_inverse": _inverse_vars(raw=False),
+    "raw_inverse": (
+        *_inverse_vars(raw=True),
         *(
-            _var(
-                f"variables_for_plots.D.{name}",
-                lambda r, name=name: getattr(_inverse(r)[0], name),
-                atol=INVERSE_ATOL,
-            )
-            for name in _D_VARS
+            _var(f"timeseries_adcp.{name}", lambda r, name=name: _timeseries(r)[name])
+            for name in ("time", "Ux", "Uy", "Uz")
         ),
-        _var("ad2cp_inv.profile_z", lambda r: _inverse(r)[1].z, atol=INVERSE_ATOL),
-        _var("ad2cp_inv.profile_uocn", lambda r: np.real(_inverse(r)[1].UVocn), atol=INVERSE_ATOL),
-        _var("ad2cp_inv.profile_vocn", lambda r: np.imag(_inverse(r)[1].UVocn), atol=INVERSE_ATOL),
-        _var("ad2cp_inv.profile_wocn", lambda r: _inverse(r)[1].Wocn, atol=INVERSE_ATOL),
     ),
 }
 
@@ -567,6 +614,8 @@ def compare_stage(ref: dict[str, Any], result: PythonDive, stage: str) -> list[M
         return _compare_nortek(ref, result)
     if stage in ("raw_load", "raw_clean") and getattr(result, stage) is None:
         return [Mismatch(stage, "MATLAB has raw data; Python found none")]
+    if stage == "raw_inverse" and result.raw_D is None:
+        return [Mismatch("inverse", "MATLAB ran it; Python didn't (no raw data, or too few ensembles after cleaning)")]
     if stage == "realtime_inverse" and result.D is None:
         return [Mismatch("inverse", "MATLAB ran it; Python skipped it (too few ensembles after cleaning)")]
     mismatches = []
@@ -599,7 +648,7 @@ def compare_fixture(
     param, weights = settings_from_reference(files_ref)
     result = run_realtime(dive_netcdf(files_ref, testdata_dir), param, weights)
     raw_dir = testdata_dir / mat_value(files_ref["ref_info"]["input_dir"])
-    run_raw(result, raw_dir, int(mat_value(files_ref["glider"]["dive"])), testdata_dir, param)
+    run_raw(result, raw_dir, int(mat_value(files_ref["glider"]["dive"])), testdata_dir, param, weights)
     report = {}
     for stage in STAGES:
         if (ref_dir / f"{fixture}_{stage}.mat").exists():

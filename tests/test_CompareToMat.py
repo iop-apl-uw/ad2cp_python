@@ -138,8 +138,9 @@ def test_compare_arrays_match_shape_values_and_nans():
 def test_inverse_stage_allows_solver_rounding_others_stay_strict():
     # lsqr vs MATLAB's direct solve agree to ~5e-11 m/s on near-zero values; load and clean match exactly
     for stage, stage_vars in CompareToMat.STAGE_VARS.items():
-        expected = CompareToMat.INVERSE_ATOL if stage == "realtime_inverse" else CompareToMat.ATOL
-        assert {v.atol for v in stage_vars} == {expected}, stage
+        for v in stage_vars:
+            solved = stage.endswith("_inverse") and not v.mat_path.startswith("timeseries_adcp.")
+            assert v.atol == (CompareToMat.INVERSE_ATOL if solved else CompareToMat.ATOL), v.mat_path
     assert CompareToMat.compare_arrays("x", [5e-11], [0.0], atol=CompareToMat.INVERSE_ATOL) is None
     assert CompareToMat.compare_arrays("x", [5e-11], [0.0]) is not None
 
@@ -250,5 +251,21 @@ def test_run_raw_failed_clean_raises(monkeypatch: pytest.MonkeyPatch):
     result = CompareToMat.run_realtime(CompareToMat.dive_netcdf(ref), param, weights)
     monkeypatch.setattr(CompareToMat.ADCP, "CleanADCP", lambda *a: None)
     with pytest.raises(RuntimeError, match="Cleaning failed for the raw data"):
-        CompareToMat.run_raw(result, CompareToMat.TESTDATA_DIR / "downward", 5, CompareToMat.TESTDATA_DIR, param)
+        CompareToMat.run_raw(
+            result, CompareToMat.TESTDATA_DIR / "downward", 5, CompareToMat.TESTDATA_DIR, param, weights
+        )
     assert result.raw_load is not None and result.raw_clean is None
+
+
+def test_run_raw_too_few_ensembles_skips_the_inverse_and_reports_it(monkeypatch: pytest.MonkeyPatch):
+    label = "sg265_Shilshole_Jul24_d0005"
+    ref = CompareToMat.read_reference(label, "realtime_files")
+    param, weights = CompareToMat.settings_from_reference(ref)
+    result = CompareToMat.run_realtime(CompareToMat.dive_netcdf(ref), param, weights)
+    monkeypatch.setattr(CompareToMat.ADCP, "enough_for_inverse", lambda adcp: False)
+    CompareToMat.run_raw(result, CompareToMat.TESTDATA_DIR / "downward", 5, CompareToMat.TESTDATA_DIR, param, weights)
+    assert result.raw_clean is not None and result.raw_D is None and result.timeseries is None
+    (mismatch,) = CompareToMat.compare_stage({}, result, "raw_inverse")
+    assert mismatch.name == "inverse"
+    with pytest.raises(ValueError, match="no Python time series"):
+        CompareToMat._timeseries(result)

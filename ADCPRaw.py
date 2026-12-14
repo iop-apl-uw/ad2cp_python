@@ -35,6 +35,7 @@ glider to Earth) and ``ad2cp_matlab_load_raw.m`` (one dive's files, ready for ``
 
 import pathlib
 import sys
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -530,3 +531,37 @@ def load_raw(
         adcp.TiltFactor = -adcp.TiltFactor
         adcp.TiltFactor_ad2cp = -adcp.TiltFactor_ad2cp
     return adcp
+
+
+@dataclass
+class NearGliderTimeseries(ExtendedDataClass.ExtendedDataClass):
+    """The raw data's velocities next to the glider, in the glider's frame: one value per ensemble."""
+
+    time: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    Ux: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    Uy: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    Uz: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+
+
+# The bins averaged for the near-glider time series (MATLAB's iz = 1:2)
+NEAR_GLIDER_BINS = slice(0, 2)
+
+
+def near_glider_timeseries(adcp: ADCPFiles.ADCPRealtimeData) -> NearGliderTimeseries:
+    """The glider-frame velocities closest to the glider, as ``ad2cp_matlab_processing.m``'s ``timeseries_adcp``.
+
+    The mean, ignoring NaNs, of the first two bins (of those kept) of the cleaned raw data's Ux, Uy and Uz.
+
+    Args:
+        adcp: The cleaned raw data.
+
+    Returns:
+        The time series; NaN for an ensemble with neither bin.
+    """
+    ts = NearGliderTimeseries(time=adcp.time.copy())
+    with warnings.catch_warnings():
+        # MATLAB's mean(..., 'omitnan') of nothing is NaN, quietly
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        for name in ("Ux", "Uy", "Uz"):
+            ts[name] = np.nanmean(adcp[name][NEAR_GLIDER_BINS, :], axis=0)
+    return ts

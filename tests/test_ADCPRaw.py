@@ -273,3 +273,15 @@ def test_rotate_level_north_is_identity_after_the_beam_transform():
     # Heading 90 (east): x forward points east, y (port) north
     np.testing.assert_allclose(enu[:, 0, :], [[1.0, 1.0, 1.0]] * 2, atol=1e-6)
     np.testing.assert_allclose(tilt, [1.0])
+
+
+def test_near_glider_timeseries_means_the_first_two_bins_ignoring_nan():
+    adcp = ADCPFiles.ADCPRealtimeData()
+    adcp.time = np.array([1.0, 2.0, 3.0])
+    adcp.Ux = np.array([[1.0, np.nan, np.nan], [3.0, 4.0, np.nan], [100.0, 100.0, 100.0]])
+    adcp.Uy = adcp.Ux * 2
+    adcp.Uz = adcp.Ux * 3
+    ts = ADCPRaw.near_glider_timeseries(adcp)
+    np.testing.assert_array_equal(ts.Ux, [2.0, 4.0, np.nan])
+    np.testing.assert_array_equal(ts.Uz, [6.0, 12.0, np.nan])
+    np.testing.assert_array_equal(ts.time, adcp.time)

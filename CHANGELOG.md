@@ -58,6 +58,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pre-2023 backwards mount), the fixed descent/climb beam transformations by beam map (others left NaN), single
   precision as in MATLAB. It and `ADCP.CleanADCP` on the raw data match MATLAB on the five raw fixtures
   (`raw_load`, `raw_clean` stages; velocities, depths and correlations exactly).
+- `ADCPRaw.near_glider_timeseries`: the cleaned raw data's glider-frame velocities in the two bins nearest the
+  glider (ad2cp_matlab's `timeseries_adcp`). With `ADCP.Inverse` on the cleaned raw data, the `raw_inverse`
+  stage matches MATLAB on the five raw fixtures - every stage of the raw processing now does. As for the realtime
+  data, the raw inverse runs only with at least three ensembles left after cleaning (MATLAB has no such check
+  for the raw data).
 - `ADCP.CleanADCP`: the correlation mask (bins below `Cmin` dropped from U and V) for data that carries beam
   correlations - the raw data; the realtime data has none and is unchanged.
 - Settings for the raw processing: `Cmin` (default 20 percent) and the mission-long corrections `dheading`,
