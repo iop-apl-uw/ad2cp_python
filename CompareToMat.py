@@ -64,6 +64,11 @@ REALTIME_STAGES = ("realtime_files", "realtime_clean", "realtime_inverse")
 # Default tolerances: np.isclose(py, mat, rtol, atol) - pure arithmetic agrees to rounding
 RTOL = 1e-9
 ATOL = 1e-12
+# The inverse's results: Python solves iteratively (lsqr, to convergence), MATLAB directly (A\B). On the same
+# well-conditioned system (condition ~1e3-1e4) the two agree only to rounding - up to ~5e-11 m/s in the mission
+# sweep, on values near zero, where ATOL decides. 1e-9 m/s is far below any real difference seen (>= 1e-5) and the
+# ADCP's precision (~1e-3).
+INVERSE_ATOL = 1e-9
 
 
 def read_matlab(filename: pathlib.Path) -> dict[str, Any]:
@@ -344,13 +349,17 @@ STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
     ),
     "realtime_inverse": (
         *(
-            _var(f"variables_for_plots.D.{name}", lambda r, name=name: getattr(_inverse(r)[0], name))
+            _var(
+                f"variables_for_plots.D.{name}",
+                lambda r, name=name: getattr(_inverse(r)[0], name),
+                atol=INVERSE_ATOL,
+            )
             for name in _D_VARS
         ),
-        _var("ad2cp_inv.profile_z", lambda r: _inverse(r)[1].z),
-        _var("ad2cp_inv.profile_uocn", lambda r: np.real(_inverse(r)[1].UVocn)),
-        _var("ad2cp_inv.profile_vocn", lambda r: np.imag(_inverse(r)[1].UVocn)),
-        _var("ad2cp_inv.profile_wocn", lambda r: _inverse(r)[1].Wocn),
+        _var("ad2cp_inv.profile_z", lambda r: _inverse(r)[1].z, atol=INVERSE_ATOL),
+        _var("ad2cp_inv.profile_uocn", lambda r: np.real(_inverse(r)[1].UVocn), atol=INVERSE_ATOL),
+        _var("ad2cp_inv.profile_vocn", lambda r: np.imag(_inverse(r)[1].UVocn), atol=INVERSE_ATOL),
+        _var("ad2cp_inv.profile_wocn", lambda r: _inverse(r)[1].Wocn, atol=INVERSE_ATOL),
     ),
 }
 

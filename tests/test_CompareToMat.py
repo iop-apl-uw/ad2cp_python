@@ -114,6 +114,15 @@ def test_compare_arrays_match_shape_values_and_nans():
     assert all_nan.max_abs == 0.0
 
 
+def test_inverse_stage_allows_solver_rounding_others_stay_strict():
+    # lsqr vs MATLAB's direct solve agree to ~5e-11 m/s on near-zero values; load and clean match exactly
+    for stage, stage_vars in CompareToMat.STAGE_VARS.items():
+        expected = CompareToMat.INVERSE_ATOL if stage == "realtime_inverse" else CompareToMat.ATOL
+        assert {v.atol for v in stage_vars} == {expected}, stage
+    assert CompareToMat.compare_arrays("x", [5e-11], [0.0], atol=CompareToMat.INVERSE_ATOL) is None
+    assert CompareToMat.compare_arrays("x", [5e-11], [0.0]) is not None
+
+
 def test_compare_stage_reports_variables_missing_from_the_reference():
     # A stage whose reference holds none of the variables: each is reported, nothing is run
     mismatches = CompareToMat.compare_stage({}, None, "realtime_clean")  # ty: ignore[invalid-argument-type]

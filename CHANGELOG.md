@@ -41,8 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CompareToMat.py` and `tools/matlab/make_reference.m` (`make matlab-ref`): golden `.mat` files from
   ad2cp_matlab for seven fixture dives (`testdata/matlab_ref`), and tests comparing the Python processing
   with them stage by stage. MATLAB is needed only to regenerate the golden files; `make matlab-ref ONLY=...`
-  regenerates just the named fixtures. The fixtures span 2021-2026, up- and down-looking, from several
-  groups' missions; five also hold the raw SD-card `ad2cp.dao` files and raw-stage references.
+  regenerates just the named fixtures. The inverse stage allows 1e-9 m/s for solver rounding (lsqr vs
+  MATLAB's direct solve); the other stages 1e-12. The fixtures span 2021-2026, up- and down-looking, from
+  several groups' missions; five also hold the raw SD-card `ad2cp.dao` files and raw-stage references.
 - `tools/matlab/sweep_reference.m`: runs ad2cp_matlab over many dives of a mission, writing the same stage files
   as `make matlab-ref` to a scratch directory, for hand-run comparisons beyond the fixtures (one dive's run is
   now `reference_dive.m`, shared with `make_reference.m`).
