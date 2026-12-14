@@ -130,26 +130,27 @@ def main(cmdline_args: list[str] = sys.argv[1:]) -> int:
 
     mission_vars = {
         "time": var_t(lambda x: x.time, "inverse_profile_time"),
-        "uocn": var_t(lambda x: x.UVocn.real, "inverse_profile_velocity_north"),
-        "vocn": var_t(lambda x: x.UVocn.imag, "inverse_profile_velocity_east"),
+        # U + iV: the real part is east, the imaginary north
+        "uocn": var_t(lambda x: x.UVocn.real, "inverse_profile_velocity_east"),
+        "vocn": var_t(lambda x: x.UVocn.imag, "inverse_profile_velocity_north"),
         "wocn": var_t(lambda x: x.Wocn, "inverse_profile_velocity_vertical"),
-        "uttw_solution": var_t(lambda x: x.UVttw_solution.real, "inverse_profile_glider_velocity_north"),
-        "vttw_solution": var_t(lambda x: x.UVttw_solution.imag, "inverse_profile_glider_velocity_east"),
+        "uttw_solution": var_t(lambda x: x.UVttw_solution.real, "inverse_profile_glider_velocity_east"),
+        "vttw_solution": var_t(lambda x: x.UVttw_solution.imag, "inverse_profile_glider_velocity_north"),
         "wttw_solution": var_t(lambda x: x.Wttw_solution, "inverse_profile_glider_velocity_vertical"),
-        "uttw_model": var_t(lambda x: x.UVttw_model.real, "inverse_profile_model_velocity_north"),
-        "vttw_model": var_t(lambda x: x.UVttw_model.imag, "inverse_profile_model_velocity_east"),
+        "uttw_model": var_t(lambda x: x.UVttw_model.real, "inverse_profile_model_velocity_east"),
+        "vttw_model": var_t(lambda x: x.UVttw_model.imag, "inverse_profile_model_velocity_north"),
         "wttw_model": var_t(lambda x: x.Wttw_model, "inverse_profile_model_velocity_vertical"),
         "uverr": var_t(lambda x: x.UVerr, "inverse_profile_velocity_error"),
     }
 
     if adcp_opts.include_glider_vars:
         glider_vars = {
-            "ctd_time": var_t(lambda x: x.time, "glider_ctd_time"),
-            "ctd_depth": var_t(lambda x: x.time, "glider_ctd_depth"),
-            "temperature": var_t(lambda x: x.time, "glider_temperature"),
-            "salinity": var_t(lambda x: x.time, "glider_salinity"),
-            "longitude": var_t(lambda x: x.time, "glider_longitude"),
-            "latitude": var_t(lambda x: x.time, "glider_latitude"),
+            "ctd_time": var_t(lambda x: x.ctd_time, "glider_ctd_time"),
+            "ctd_depth": var_t(lambda x: x.ctd_depth, "glider_ctd_depth"),
+            "temperature": var_t(lambda x: x.temperature, "glider_temperature"),
+            "salinity": var_t(lambda x: x.salinity, "glider_salinity"),
+            "longitude": var_t(lambda x: x.longitude, "glider_longitude"),
+            "latitude": var_t(lambda x: x.latitude, "glider_latitude"),
         }
     else:
         glider_vars = {}

@@ -33,6 +33,7 @@ from typing import Literal
 
 import h5py
 import netCDF4
+import numpy as np
 import pytest
 
 import ADCPUtils
@@ -228,3 +229,54 @@ def test_main_global_attr_exception_returns_1(monkeypatch: pytest.MonkeyPatch, t
     mission_dir = _single_dive_mission(tmp_path)
     monkeypatch.setattr(SGADCP.ADCPConfig, "LoadGlobalMeta", lambda *_a, **_k: {})
     assert SGADCP.main(["--mission_dir", str(mission_dir)]) == 1
+
+
+def test_main_writes_east_and_north_and_the_glider_vars_from_the_right_fields(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+):
+    # Regression: u (the real part, east) went into the north variables and v into the east ones, and every
+    # glider variable held the glider's time
+    mission_dir = _single_dive_mission(tmp_path)
+    seen = {}
+    real_read, real_inverse = SGADCP.ADCPFiles.ADCPReadSGNCF, SGADCP.ADCP.Inverse
+
+    def _read(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        glider, gps, adcp = real_read(*args, **kwargs)
+        seen["glider"] = glider
+        return glider, gps, adcp
+
+    def _inverse(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        D, profile, variables_for_plot, inverse_tmp = real_inverse(*args, **kwargs)
+        seen["profile"] = profile
+        return D, profile, variables_for_plot, inverse_tmp
+
+    monkeypatch.setattr(SGADCP.ADCPFiles, "ADCPReadSGNCF", _read)
+    monkeypatch.setattr(SGADCP.ADCP, "Inverse", _inverse)
+    assert SGADCP.main(["--mission_dir", str(mission_dir), "--include_glider_vars"]) == 0
+    (output_nc,) = mission_dir.glob("*-adcp-realtime.nc")
+    profile, glider = seen["profile"], seen["glider"]
+    with netCDF4.Dataset(output_nc) as ds:
+        n = ds.dimensions["ad2cp_inv_profile_point"].size
+        for nc_name, expected in (
+            ("ad2cp_inv_profile_uocn", profile.UVocn.real),
+            ("ad2cp_inv_profile_vocn", profile.UVocn.imag),
+            ("ad2cp_inv_profile_uttw_solution", profile.UVttw_solution.real),
+            ("ad2cp_inv_profile_vttw_solution", profile.UVttw_solution.imag),
+            ("ad2cp_inv_profile_uttw_model", profile.UVttw_model.real),
+            ("ad2cp_inv_profile_vttw_model", profile.UVttw_model.imag),
+        ):
+            got = ds.variables[nc_name][:].filled(np.nan)
+            # Written to var_meta's 3 decimal places; u and v differ by far more
+            np.testing.assert_allclose(got, expected[:n, :], rtol=0, atol=5.1e-4, equal_nan=True, err_msg=nc_name)
+        # With var_meta's decimal places, stored as float32 (rtol)
+        for nc_name, expected, decimals in (
+            ("ctd_time", glider.ctd_time, 0),
+            ("ctd_depth", glider.ctd_depth, 2),
+            ("T", glider.temperature, 3),
+            ("S", glider.salinity, 3),
+            ("glider_longitude", glider.longitude, 4),
+            ("glider_latitude", glider.latitude, 4),
+        ):
+            got = ds.variables[nc_name][:].filled(np.nan)
+            atol = 0.51 * 10.0**-decimals
+            np.testing.assert_allclose(got, expected, rtol=1e-6, atol=atol, equal_nan=True, err_msg=nc_name)
