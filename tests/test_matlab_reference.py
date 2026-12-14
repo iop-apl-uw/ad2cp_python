@@ -49,8 +49,27 @@ def test_every_fixture_has_a_reference():
     assert len(FIXTURES) == 7
 
 
-@pytest.mark.parametrize("stage", CompareToMat.REALTIME_STAGES)
-@pytest.mark.parametrize("fixture", FIXTURES)
+# Every fixture has the realtime stages; the raw ones only those with raw files
+STAGE_CASES = [
+    (fixture, stage)
+    for fixture in FIXTURES
+    for stage in CompareToMat.STAGES
+    if stage in CompareToMat.REALTIME_STAGES or (CompareToMat.REF_DIR / f"{fixture}_{stage}.mat").exists()
+]
+
+
+def test_the_raw_fixtures_have_raw_references():
+    raw = sorted(f for f, s in STAGE_CASES if s == "raw_nortek")
+    assert raw == [
+        "sg171_RIOT_18Mar26_d0031",
+        "sg219_SMODE1_d0275",
+        "sg265_Shilshole_Jul24_d0005",
+        "sg526_NORSE_Sep21_d0042",
+        "sg528_EKAMSAT_Apr24_d0160",
+    ]
+
+
+@pytest.mark.parametrize(("fixture", "stage"), STAGE_CASES)
 def test_stage_matches_matlab(fixture: str, stage: str, request: pytest.FixtureRequest):
     if (fixture, stage) in KNOWN_DIFFERENCES:
         request.applymarker(pytest.mark.xfail(reason=KNOWN_DIFFERENCES[fixture, stage], strict=True))

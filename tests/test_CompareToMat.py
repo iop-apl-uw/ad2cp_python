@@ -28,11 +28,13 @@
 ## OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 import pathlib
+import types
 
 import h5py
 import numpy as np
 import pytest
 
+import ADCPRaw
 import CompareToMat
 
 _COMPLEX_FIELD_DTYPE = np.dtype([("real", "f8"), ("imag", "f8")])
@@ -84,8 +86,27 @@ def test_mat_value_converts_complex_strings_and_squeezes():
     cplx["real"] = [1, 2, 3]
     cplx["imag"] = [4, 5, 6]
     np.testing.assert_array_equal(CompareToMat.mat_value(cplx), np.array([1 + 4j, 2 + 5j, 3 + 6j]))
-    assert CompareToMat.mat_value(np.array([[ord(c) for c in "abc"]], dtype=np.uint16)) == "abc"
+    assert CompareToMat.mat_value("abc") == "abc"
     assert CompareToMat.mat_value(np.array([[2.5]])).shape == ()
+    # uint16 data stays numeric (read_matlab decodes the char arrays)
+    np.testing.assert_array_equal(CompareToMat.mat_value(np.array([[1057, 1074]], dtype=np.uint16)), [1057, 1074])
+
+
+def test_read_matlab_char_by_class_uint16_numeric_3d_in_matlab_order(tmp_path: pathlib.Path):
+    path = tmp_path / "test.mat"
+    with h5py.File(path, "w") as f:
+        # MATLAB writes a 1x3 char as a 3x1 uint16 dataset marked char, and a uint16 array the same way unmarked
+        f.create_dataset("name", data=np.array([[ord(c)] for c in "abc"], dtype=np.uint16))
+        f["name"].attrs["MATLAB_class"] = np.bytes_("char")
+        f.create_dataset("beam_map", data=np.array([[1057], [1074]], dtype=np.uint16))
+        f["beam_map"].attrs["MATLAB_class"] = np.bytes_("uint16")
+        # MATLAB's cells x ensembles x beams (2x3x4) arrives with its axes reversed
+        f.create_dataset("vel", data=np.arange(24.0).reshape(2, 3, 4, order="F").T)
+
+    result = CompareToMat.read_matlab(path)
+    assert result["name"] == "abc"
+    np.testing.assert_array_equal(np.squeeze(result["beam_map"]), [1057, 1074])
+    np.testing.assert_array_equal(result["vel"], np.arange(24.0).reshape(2, 3, 4, order="F"))
 
 
 def test_mat_lookup_follows_dotted_path():
@@ -194,3 +215,19 @@ def test_main_all_fixtures_match_returns_0(monkeypatch: pytest.MonkeyPatch, caps
     monkeypatch.setattr(CompareToMat, "list_fixtures", lambda *args: ["a", "b"])
     assert CompareToMat.main([]) == 0
     assert capsys.readouterr().out.count("realtime_files: matches") == 2
+
+
+def test_compare_nortek_reports_files_parts_and_fields():
+    avg = ADCPRaw.read_nortek(CompareToMat.TESTDATA_DIR / "downward" / "sc0001b" / "ad2cp.dao")[0]
+    result = types.SimpleNamespace(raw_files=["downward/sc0001b/ad2cp.dao"], nortek={"N_1_1": avg, "N_2_1": avg})
+    ref = {
+        "files": "downward/sc0001a/ad2cp.dao;downward/sc0001b/ad2cp.dao",
+        "N_1_1": {"Average": {"Pitch": avg.Pitch + 1, "Roll": avg.Roll, "AHRSGyro": np.zeros(3)}},
+        "N_3_1": {"Average": {"Pitch": avg.Pitch}},
+    }
+    mismatches = {m.name: m.reason for m in CompareToMat.compare_stage(ref, result, "raw_nortek")}  # ty: ignore[invalid-argument-type]
+    assert mismatches.keys() == {"files", "N_2_1", "N_1_1.Average.Pitch", "N_1_1.Average.AHRSGyro", "N_3_1"}
+    assert mismatches["N_2_1"] == "not in the reference"
+    assert mismatches["N_3_1"] == "not read by Python"
+    assert mismatches["N_1_1.Average.AHRSGyro"] == "no Python counterpart"
+    assert mismatches["N_1_1.Average.Pitch"] == "values"

@@ -48,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `make matlab-ref` to a scratch directory, for hand-run comparisons beyond the fixtures (one dive's run is
   now `reference_dive.m`, shared with `make_reference.m`).
 - Docs workflow: publishes the site to GitHub Pages on every push to master.
+- `ADCPRaw.py`, the start of the post-mission raw processing: `read_nortek` reads a scicon `ad2cp.dao` file's
+  Average ensembles as ad2cp_matlab's `Nortek_to_mat_quiet.m` does, matching it exactly on the five raw
+  fixtures (`raw_nortek` stage). The scicon's copy of the instrument configuration is always cut short, so, as
+  in MATLAB, it is dropped; Burst, Echo and Text records are skipped. `CompareToMat` reads MATLAB char arrays by
+  their class (uint16 data stays numeric) and gives 3-D arrays in MATLAB's axis order.
 
 ### Fixed
 
