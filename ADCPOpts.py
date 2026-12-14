@@ -51,12 +51,10 @@ class FullPathlibAction(argparse.Action):
         Args:
             option_strings: Command-line option strings, e.g. ``["--foo"]``.
             dest: Namespace attribute name to store the value under.
-            nargs: Number of command-line arguments to consume; unused/unchecked here.
+            nargs: Number of command-line arguments to consume (a list option gives a list of Paths).
             **kwargs: Forwarded to ``argparse.Action.__init__``.
         """
-        # if nargs is not None:
-        #    raise ValueError("nargs not allowed")
-        super().__init__(option_strings, dest, **kwargs)
+        super().__init__(option_strings, dest, nargs=nargs, **kwargs)
 
     def __call__(
         self,

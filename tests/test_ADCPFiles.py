@@ -27,6 +27,7 @@
 ## LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
 ## OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+import dataclasses
 import pathlib
 import warnings
 
@@ -386,3 +387,66 @@ def test_sgdata_init_no_gps_after_dive_raises(tmp_path: pathlib.Path):
         ds.variables["log_gps_time"][:] = [50.0, 150.0]  # both before ctd_time[-1] = 200
     with pytest.raises(ADCPFiles.MissingDiveData, match="p2670020.nc: no GPS fix after the dive"):
         _init_glider(ncf)
+
+
+@dataclasses.dataclass
+class _SGDataWithQC(ADCPFiles.SGData):
+    """SGData plus a QC variable and an unhandled-type field, for the branches no current variable takes."""
+
+    temperature_qc: np.ndarray = dataclasses.field(default_factory=(lambda: np.empty(0)))
+    odd_one: dict = dataclasses.field(default_factory=dict)
+
+    def load_vars(self) -> list[str]:
+        return [*super().load_vars(), "temperature", "temperature_qc", "odd_one"]
+
+
+def test_sgdata_init_qc_variable_and_unhandled_type(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]):
+    ncf = tmp_path / "glider_qc.nc"
+    _make_glider_nc(ncf)
+    with netCDF4.Dataset(ncf, "a") as ds:
+        ds.createDimension("qc_strlen", 3)
+        qc = ds.createVariable("temperature_qc", "S1", ("sample",))
+        qc[:] = np.array([b"0", b"1", b"4"])
+    ds = netCDF4.Dataset(ncf, "r")
+    ds.set_auto_mask(False)
+    glider = _SGDataWithQC()
+    glider.init(ds, ncf, ADCPConfig.Params(), ADCPFiles.GPSData())
+    ds.close()
+
+    # QC flags come back as numbers, "0".."9" -> 0..9
+    np.testing.assert_array_equal(glider.temperature_qc, [0.0, 1.0, 4.0])
+    assert "Don't know how to handle odd_one" in capsys.readouterr().err
+
+
+def test_sgdata_init_variable_read_failure_logged(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]):
+    ncf = tmp_path / "glider_bad.nc"
+    _make_glider_nc(ncf)
+    real_ds = netCDF4.Dataset(ncf, "r")
+    real_ds.set_auto_mask(False)
+
+    class _Broken:
+        def __getitem__(self, key: object) -> object:
+            raise OSError("read failed")
+
+        def ncattrs(self) -> list[str]:
+            return []
+
+    class _Vars(dict):
+        def __getitem__(self, key: str) -> object:
+            return _Broken() if key == "temperature" else super().__getitem__(key)
+
+    class _Dataset:
+        """The real dataset, except that reading temperature fails (netCDF4.Dataset itself can't be patched)."""
+
+        variables = _Vars(real_ds.variables)
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(real_ds, name)
+
+    # A read failure is logged and that variable left unset; init carries on
+    glider = _SGDataWithQC()
+    glider.init(_Dataset(), ncf, ADCPConfig.Params(), ADCPFiles.GPSData())  # ty: ignore[invalid-argument-type]
+    real_ds.close()
+
+    assert "Failed to load temperature" in capsys.readouterr().err
+    assert glider.temperature.size == 0

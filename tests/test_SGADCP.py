@@ -138,6 +138,17 @@ def test_main_clean_adcp_returns_none_skips_dive_returns_1(monkeypatch: pytest.M
     assert SGADCP.main(["--mission_dir", str(mission_dir)]) == 1
 
 
+def test_main_too_few_ensembles_skips_dive_returns_1(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path):
+    mission_dir = _single_dive_mission(tmp_path)
+    monkeypatch.setattr(SGADCP.ADCP, "enough_for_inverse", lambda *_a, **_k: False)
+
+    def _no_inverse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the inverse ran")
+
+    monkeypatch.setattr(SGADCP.ADCP, "Inverse", _no_inverse)
+    assert SGADCP.main(["--mission_dir", str(mission_dir)]) == 1
+
+
 def test_main_include_glider_vars_writes_glider_vars(tmp_path: pathlib.Path):
     mission_dir = _single_dive_mission(tmp_path)
     result = SGADCP.main(["--mission_dir", str(mission_dir), "--include_glider_vars"])

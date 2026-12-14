@@ -246,6 +246,8 @@ def main(cmdline_args: list[str] = sys.argv[1:]) -> int:
             DEBUG_PDB_F()
             log_error("Problem cleaning realtime adcp data", "exc")
             continue
+        if not ADCP.enough_for_inverse(adcp_realtime):
+            continue
 
         # From matlab code - caclulated but unused
         # time_diff = np.diff(adcp_realtime.time)

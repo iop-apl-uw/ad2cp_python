@@ -94,11 +94,7 @@ class Params(ExtendedDataClass.ExtendedDataClass):
         """Coerces yaml-sourced list values for array fields into numpy arrays."""
         # TODO - short term hack for new input from the config yaml.  Right now, these
         # are not converted to the correct type by pydantic.
-        try:
-            if not isinstance(self.time_limits, np.ndarray):
-                self.time_limits = np.array(self.time_limits)
-        except Exception:
-            log_error('Failed to convert "time_limits"', "exc")
+        # time_limits needs no conversion: pydantic (arbitrary_types_allowed) only accepts an ndarray for it
         try:
             if not isinstance(self.index_bins, np.ndarray):
                 self.index_bins = np.array(self.index_bins, np.int32)

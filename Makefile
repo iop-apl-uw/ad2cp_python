@@ -33,6 +33,18 @@ testpdb:
 testhtml:
 	uv run pytest -rsx $(PYTEST_PARALLEL) --cov --cov-report html tests/
 
+# MATLAB reference outputs for tests/test_matlab_reference.py: runs ad2cp_matlab (a checkout of
+# iop-apl-uw/ad2cp_matlab) on the fixture dives through tools/matlab/make_reference.m and writes
+# testdata/matlab_ref/*.mat. By hand only, when the reference or the fixtures change - CI uses the committed files.
+MATLAB ?= /Applications/MATLAB_R2023b.app/bin/matlab
+AD2CP_MATLAB ?= ../../ad2cp_matlab
+
+# ONLY: fixture labels to (re)make, e.g. make matlab-ref ONLY="sg219_SMODE1_d0275"; default all
+ONLY ?=
+comma := ,
+matlab-ref:
+	$(MATLAB) -batch "addpath('tools/matlab'); make_reference('$(abspath $(AD2CP_MATLAB))', '$(abspath testdata)'$(if $(ONLY),$(comma) {$(foreach f,$(ONLY),'$(f)' )}))"
+
 # Documentation site, as in basestation3: mkdocs/gen_pages.py writes the pages into docs_build/, then Zensical
 # builds site/ (it reads mkdocs.yml). doc-serve watches docs_build/ only - rerun make doc after editing docs/.
 doc:

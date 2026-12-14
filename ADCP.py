@@ -100,28 +100,23 @@ def CleanADCP(
 
     # % fix soundspeed
     # if isfield(adcp,'Svel')
-    # Svel = interp1(glider.Mtime,glider.sound_velocity,adcp.Mtime);
-    # Svel = intnan(Svel);
-    # adcp.U = adcp.U.*(Svel./adcp.Svel);
-    # adcp.V = adcp.V.*(Svel./adcp.Svel);
-    # adcp.W = adcp.W.*(Svel./adcp.Svel);
+    #   ii = find(isfinite(glider.sound_velocity));
+    #   Svel = interp1(glider.time(ii),glider.sound_velocity(ii),adcp.time); Svel(isnan(Svel))=median(Svel,'omitnan');
+    #   adcp.U = adcp.U.*(Svel./adcp.Svel);
+    #   adcp.V = adcp.V.*(Svel./adcp.Svel);
+    #   adcp.W = adcp.W.*(Svel./adcp.Svel);
     # end
 
-    # Fix sound speed - using the gliders estimations
-    f = sp.interpolate.interp1d(
-        glider.ctd_time,
-        glider.sound_velocity,
-        bounds_error=False,
-        fill_value="extrapolate",
-    )
-    Svel = f(adcp.time)
-
-    if ADCPUtils.intnan(Svel) is None:
-        log_error("Failed interpolation of nans in sound velocity")
+    # Fix sound speed - using the glider's estimate, interpolated in time over its finite values. Ensembles
+    # outside the glider's data get the median of the rest.
+    good = np.isfinite(glider.sound_velocity)
+    if not good.any():
+        log_error("Failed interpolation of nans in sound velocity - the glider has no sound velocity")
         return None
+    Svel = np.interp(adcp.time, glider.ctd_time[good], glider.sound_velocity[good], left=np.nan, right=np.nan)
+    Svel[np.isnan(Svel)] = np.nanmedian(Svel)
 
-    adcp.Svel = Svel
-
+    # Scale by the glider's sound speed over the ADCP's own (adcp.Svel, left as the instrument reported it)
     scale_v = Svel / adcp.Svel
     for var_n in ["U", "V", "W"]:
         adcp[var_n] *= scale_v
@@ -160,36 +155,41 @@ def CleanADCP(
     # adcp.U(mask) = NaN;
     # adcp.V(mask) = NaN;
     # adcp.W(mask) = NaN;
-    surf_mask = param.sfc_blank > adcp.Z
+    surf_mask = adcp.Z <= param.sfc_blank  # noqa: SIM300 - ruff takes adcp.Z for a constant
     for var_n in ["U", "V", "W"]:
         adcp[var_n][surf_mask] = np.nan
 
-    # % remove the bins deeper than the ADCP grid
-    # mask = (adcp.Z>max(param.gz));
+    # % DO NOT remove the bins deeper than the ADCP grid, but post a warning.
+    # mask = (adcp.Z>param.max_z);
     # if sum(mask(:))>0
-    #   fprintf(' ** ADCP data deeper than ocean grid: adjust param.gz ** \r')
+    #   fprintf(' ** ADCP data deeper than ocean grid: adjust param.max_z ** \r')
     #   fprintf(['   dive ',num2str(glider.dive,'%0.4i')])
     # end
-    # adcp.U(mask) = NaN;
-    # adcp.V(mask) = NaN;
-    # adcp.W(mask) = NaN;
-    depth_mask = adcp.Z > param.depth_max  # noqa: SIM300
-    if np.sum(depth_mask) > 0:
+    # % adcp.U(mask) = NaN;
+    # % adcp.V(mask) = NaN;
+    # % adcp.W(mask) = NaN;
+    # % adcp.Z(mask) = NaN;
+    # The inverse's grid reaches the deepest measurement, so the deep bins still go into the solution; only the
+    # output profile stops at depth_max.
+    if np.any(adcp.Z > param.depth_max):  # noqa: SIM300 - ruff takes adcp.Z for a constant
         log_warning(
-            f"ADCP data (max:{np.max(adcp.Z):.2f}) deeper than ocean grid "
+            f"ADCP data (max:{np.nanmax(adcp.Z):.2f}) deeper than ocean grid "
             + f"(max: {param.depth_max:.2f}) -  adjust param.depth_max"
         )
-    for var_n in ["U", "V", "W"]:
-        adcp[var_n][depth_mask] = np.nan
 
-    # MAX_TILT = 0.8;
-    # mask = adcp.TiltFactor<MAX_TILT;
+    # % Note the absolute value for tilt factor (for down-looking case).
+    # if ~isfield(adcp,'TiltFactor_ad2cp')
+    #   adcp.TiltFactor_ad2cp=adcp.TiltFactor; % ad2cp is optimized for pitch of 17.4, but assuming that all beams
+    #                                           % are oriented the same way is okay (0.95 TiltFactor)
+    # end
+    # mask = abs(adcp.TiltFactor_ad2cp)<param.MAX_TILT;
     # adcp.U(:,mask) = NaN;
     # adcp.V(:,mask) = NaN;
     # adcp.W(:,mask) = NaN;
 
-    # Maximum tilt
-    tilt_mask = np.abs(adcp.TiltFactor) < param.MAX_TILT
+    # Maximum tilt, against the AD2CP's own (17.4 degree) beam geometry. The loaders always set TiltFactor_ad2cp,
+    # so MATLAB's fallback to TiltFactor isn't needed.
+    tilt_mask = np.abs(adcp.TiltFactor_ad2cp) < param.MAX_TILT
     for var_n in ["U", "V", "W"]:
         adcp[var_n][:, tilt_mask] = np.nan
 
@@ -252,6 +252,83 @@ def CleanADCP(
     return adcp
 
 
+# ad2cp_matlab_processing.m runs the inverse only when the cleaned data has more than two ensembles
+MIN_ENSEMBLES = 3
+
+
+def enough_for_inverse(adcp: ADCPFiles.ADCPRealtimeData) -> bool:
+    """Checks that cleaning left enough ADCP ensembles for the inverse, as ad2cp_matlab does.
+
+    A dive can lose every ensemble to cleaning (e.g. corrupt realtime velocities, all over UMAX); MATLAB then
+    skips the inverse, and so does Python, with a warning rather than an error.
+
+    Args:
+        adcp: The cleaned realtime ADCP data.
+
+    Returns:
+        True when there are at least MIN_ENSEMBLES ensembles.
+    """
+    n_ens = adcp.U.shape[1] if adcp.U.ndim == 2 else 0
+    if n_ens < MIN_ENSEMBLES:
+        log_warning(
+            f"{n_ens} ADCP ensemble(s) left after cleaning (the inverse needs {MIN_ENSEMBLES}) - "
+            "no inverse for this dive"
+        )
+        return False
+    return True
+
+
+def _dense_b_list(b_vars: list) -> list[np.ndarray]:
+    """Builds the right-hand side pieces for lsqr from an inverse's constraint vectors.
+
+    Empty constraints (the empty list a weight of 0 leaves) are dropped and sparse ones made dense.
+
+    Args:
+        b_vars: The constraint vectors, in the order their rows appear in the A matrix.
+
+    Returns:
+        The vectors as ndarrays, ready for np.hstack.
+    """
+    b_list = []
+    for b_var in b_vars:
+        if isinstance(b_var, list):
+            continue
+        if isinstance(b_var, (sp.sparse.sparray, sp.sparse.spmatrix)):  # sp.sparse.issparse, but narrows
+            b_list.append(np.squeeze(np.asarray(b_var.todense())))
+        else:
+            b_list.append(b_var)
+    return b_list
+
+
+# lsqr's stopping tolerances. MATLAB solves the inverse directly (A\B); lsqr's defaults (1e-8) stop it with errors
+# up to ~1e-4 m/s, while 1e-15 brings it to MATLAB's answer for a few more iterations (a few ms a dive).
+LSQR_TOL = 1e-15
+LSQR_CONLIM = 1e12
+# lsqr's iteration limit, as a multiple of the unknowns. Its default (2x) stops short on some dives (sg135 NORSE_Sep21
+# dive 25: ~5x needed, the horizontal solution off by up to 10 m/s at 2x); 20x leaves room, and costs only when needed.
+LSQR_ITER_LIM_FACTOR = 20
+
+
+def _solve(A: sp.sparse.csr_array, B: np.ndarray, which: str) -> np.ndarray:
+    """Solves the least-squares problem ``A @ M = B`` to MATLAB's direct answer, with lsqr run to convergence.
+
+    Args:
+        A: The weighted constraint matrix.
+        B: The weighted right-hand side.
+        which: Which inverse this is (for the log).
+
+    Returns:
+        The solution ``M``.
+    """
+    M, istop, itn = sp.sparse.linalg.lsqr(
+        A, B, atol=LSQR_TOL, btol=LSQR_TOL, conlim=LSQR_CONLIM, iter_lim=LSQR_ITER_LIM_FACTOR * A.shape[1]
+    )[:3]
+    # istop 1/2: solved to the tolerances; 4/5: solved to machine precision. 3/6: condition limit; 7: iteration limit
+    if istop in (3, 6, 7):
+        log_warning(f"{which} inverse: lsqr stopped early (istop {istop}, {itn} iterations) - results less certain")
+    return M
+
+
 # Matches ad2cp_inverse6 from matlab code
 def Inverse(
     adcp: ADCPFiles.ADCPRealtimeData,
@@ -310,9 +387,9 @@ def Inverse(
 
     D = ADCPFiles.ADCPInverseResults()
 
-    # D.time = param.time_limits[0]:dt/86400:param.time_limits(end);
-    # D.Z0 = interp1(glider.Mtime, glider.ctd_depth, D.Mtime);
-    D.time = np.arange(param.time_limits[0], param.time_limits[-1], dt)
+    # D.time = param.time_limits(1):dt:param.time_limits(end);
+    # D.Z0 = interp1(glider.time, glider.ctd_depth, D.time);
+    D.time = ADCPUtils.colon(param.time_limits[0], dt, param.time_limits[-1])
 
     # Note - this is the first place we get differences in code - it comes down to the matlab handling
     # of interp1d for out-of-bounds values (tails of D.time are outside glider.ctd_time).  Pushing ahead
@@ -334,10 +411,10 @@ def Inverse(
     for ii in range(idx.shape[0]):
         idx[ii] = np.argmin(np.abs(D.time - adcp.time[ii]))
     toff = adcp.time - D.time[idx]
-    # D.Mtime = D.Mtime+mean(toff); % if the regular time is constantly off by a few seconds, shift the regular time.
+    # D.time = D.time+median(toff); % if the regular time is constantly off by a few seconds, shift the regular time.
 
     # if the regular time is constantly off by a few seconds, shift the regular time.
-    D.time = D.time + np.mean(toff)
+    D.time = D.time + np.median(toff)
 
     # D.Mtime(in) = adcp.Mtime; % now some of the times match, and others are close
     # % observed horizontal velocity (relative)
@@ -1039,19 +1116,11 @@ def Inverse(
         d_deep,
         d_bottom,
     ]
-    B_list = []
-    for ii in range(len(B_vars)):
-        if isinstance(B_vars[ii], list):
-            continue
-        elif sp.sparse.issparse(B_vars[ii]):
-            B_list.append(np.squeeze(B_vars[ii].todense()))  # ty: ignore[unresolved-attribute]
-        else:
-            B_list.append(B_vars[ii])
+    B_list = _dense_b_list(B_vars)
 
     A = sp.sparse.vstack(A_list).tocsr()
     B = np.hstack(B_list)
-    lsqr_ret = sp.sparse.linalg.lsqr(A, B, show=False)
-    M = lsqr_ret[0]
+    M = _solve(A, B, "Horizontal")
 
     # UVttw = transpose(M(1:Nt)); % solved-for TTW component
     UVttw = M[:Nt]  # solved-for TTW component
@@ -1093,8 +1162,33 @@ def Inverse(
     # Gv_adcp = W_MEAS*[-Av, AiM-Av*Ai0];  % same as the horizontal velocity.
     Gv_adcp = sp.sparse.hstack([-Av, AiM - Av @ Ai0]) * weights.W_MEAS
 
-    # M = [Gv_adcp;G_dac;G_sfc;2*Do;2*Do2;Dv]\[dw_adcp;0*d_dac;0*d_sfc;zeros(size(Do,1)+size(Do2,1)+size(Dv,1),1)];
-    A_vars = [Gv_adcp, G_dac, G_sfc, 2 * Do, 2 * Do2, Dv]
+    # %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+    # % Make vertical ocean velocity small... and here close to the glider measured
+    # % vertical velocity ('W0' from dp/dt) minus flight model.
+    #
+    # W_VERT_VEL = 0.5;
+    #
+    #   ii = find(gz<=max(gz));
+    #   ww = [ones(length(ii),1) ; zeros(Nz-length(ii),1)];
+    #   dd = speye(Nz,Nz);
+    #   for k=1:length(ww)
+    #     dd(k,k)=ww(k);
+    #   end
+    #   dd=dd(ii,:);
+    #   G_small = [sparse(length(ii),Nt) dd dd]*W_VERT_VEL;
+    #   d_small= bindata(glider.ctd_depth,glider.W0-glider.model_wttw,gz(ii))*W_VERT_VEL;
+    #   d_small(isnan(d_small))=0;
+    # gz <= max(gz) holds for every gz, so dd is the Nz x Nz identity: each down- and up-cast ocean W is pulled
+    # toward the binned glider dp/dt minus the flight model's vertical speed.
+    W_VERT_VEL = 0.5
+    dd = sp.sparse.eye(Nz, format="csr")
+    G_small = sp.sparse.hstack([sp.sparse.csr_array((Nz, Nt)), dd, dd]) * W_VERT_VEL
+    d_small = ADCPUtils.bindata(glider.ctd_depth, glider.W0 - glider.Wmod, gz)[0] * W_VERT_VEL
+    d_small[np.isnan(d_small)] = 0
+
+    # M = [Gw_adcp;G_dac;G_sfc;Do;Do2;Dv;G_small]\
+    #     [dw_adcp;0*d_dac;0*d_sfc;zeros(size(Do,1)+size(Do2,1)+size(Dv,1),1);d_small];
+    A_vars = [Gv_adcp, G_dac, G_sfc, Do, Do2, Dv, G_small]
     A_list = []
     for ii in range(len(A_vars)):
         if isinstance(A_vars[ii], list):
@@ -1114,20 +1208,13 @@ def Inverse(
             + (Do2.shape[0] if not isinstance(Do2, list) else 0)
             + (Dv.shape[0] if not isinstance(Dv, list) else 0)
         ),
+        d_small,
     ]
-    B_list = []
-    for b_var in B_vars:
-        if isinstance(b_var, list):
-            continue
-        elif isinstance(b_var, (sp.sparse.sparray, sp.sparse.spmatrix)):  # sp.sparse.issparse, but narrows
-            B_list.append(np.squeeze(b_var.todense()))
-        else:
-            B_list.append(b_var)
+    B_list = _dense_b_list(B_vars)
 
     A = sp.sparse.vstack(A_list).tocsr()
     B = np.hstack(B_list)
-    lsqr_ret = sp.sparse.linalg.lsqr(A, B, show=False)
-    M = lsqr_ret[0]
+    M = _solve(A, B, "Vertical")
 
     # % Glider speed through the water
     # D.Wttw_solution = transpose(M(1:Nt)); % solved-for TTW component

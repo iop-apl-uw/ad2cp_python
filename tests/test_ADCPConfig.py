@@ -92,10 +92,9 @@ def test_process_config_file_valid_overrides_applied(tmp_path: pathlib.Path):
 
 
 def test_params_rejects_non_ndarray_time_limits():
-    # pydantic's arbitrary_types_allowed still enforces isinstance(value, np.ndarray)
-    # before __post_init__ runs, so a raw list is rejected here rather than reaching
-    # __post_init__'s np.array() conversion/except branch (which is consequently
-    # unreachable via public construction - see plan notes).
+    # pydantic's arbitrary_types_allowed enforces isinstance(value, np.ndarray) before
+    # __post_init__ runs, so a raw list is rejected here - which is why __post_init__
+    # doesn't convert time_limits.
     with pytest.raises(Exception, match="instance of ndarray"):
         ADCPConfig.Params(time_limits=[[1, 2], [3]])  # ty: ignore[invalid-argument-type]
 
@@ -217,3 +216,27 @@ def test_sample_config_is_the_defaults() -> None:
     for name in defaults.__dataclass_fields__:
         np.testing.assert_array_equal(getattr(param, name), getattr(defaults, name), err_msg=name)
     assert weights == ADCPConfig.Weights()
+
+
+def test_params_index_bins_list_converted():
+    params = ADCPConfig.Params(index_bins=[1, 2, 3])
+    assert isinstance(params.index_bins, np.ndarray)
+    assert params.index_bins.dtype == np.int32
+
+
+def test_params_index_bins_bad_value_logged(capsys: pytest.CaptureFixture[str]):
+    # Logged, not raised - and the value is left as given
+    params = ADCPConfig.Params(index_bins=["first", "second"])
+    assert 'Failed to convert "index_bins"' in capsys.readouterr().err
+    assert params.index_bins == ["first", "second"]
+
+
+def test_load_global_meta_unreadable_package_default_logged(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    def _raise(_stream: object) -> None:
+        raise ValueError("bad yaml")
+
+    monkeypatch.setattr(ADCPConfig.yaml, "safe_load", _raise)
+    assert ADCPConfig.LoadGlobalMeta(None) == {}
+    assert "Could not process" in capsys.readouterr().err

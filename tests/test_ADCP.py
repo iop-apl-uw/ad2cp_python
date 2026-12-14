@@ -31,6 +31,7 @@ import pathlib
 
 import numpy as np
 import pytest
+import scipy as sp
 
 import ADCP
 import ADCPConfig
@@ -81,6 +82,101 @@ def test_clean_adcp_adcp_pressure_branch():
     assert "Z" in result
 
 
+def test_clean_adcp_scales_velocities_by_sound_speed_ratio():
+    # Regression: adcp.Svel was overwritten with the glider's sound speed before the ratio, so the
+    # correction was always 1. A glider sound speed 1% above the ADCP's must scale every velocity by 1.01.
+    adcp_realtime, glider, gps, param = _load_raw()
+    adcp_svel = float(adcp_realtime.Svel)
+    glider.sound_velocity = np.full_like(glider.sound_velocity, adcp_svel * 1.01)
+    param.MAX_TILT = 0.0  # keep every ensemble: only the scaling is under test
+    param.WMAX_error = np.inf
+    param.UMAX = np.inf
+    param.sfc_blank = -np.inf
+    U0 = np.copy(adcp_realtime.U)[np.asarray(param.index_bins), :]
+    result = ADCP.CleanADCP(adcp_realtime, glider, param)
+    assert result is not None
+    np.testing.assert_allclose(result.U, U0 * 1.01)
+    assert result.Svel == adcp_svel
+
+
+def test_clean_adcp_sound_speed_gaps_filled_as_matlab():
+    # As ad2cp_matlab: interpolate in time over the glider's finite values only; ensembles outside them
+    # get the median of the rest (Python used to interpolate by ensemble index and copy the end values)
+    adcp_realtime, glider, gps, param = _load_raw()
+    adcp_svel = float(adcp_realtime.Svel)
+    t0, t1 = adcp_realtime.time[0], adcp_realtime.time[-1]
+    glider.sound_velocity = np.interp(glider.ctd_time, [t0, t1], [adcp_svel, adcp_svel * 1.02])
+    # No glider sound speed for the first and last tenth of the ADCP's time: those ensembles take the median
+    edge = (glider.ctd_time < t0 + 0.1 * (t1 - t0)) | (glider.ctd_time > t1 - 0.1 * (t1 - t0))
+    glider.sound_velocity[edge] = np.nan
+    glider.sound_velocity[len(glider.sound_velocity) // 2] = np.nan  # an interior gap: interpolated over in time
+    param.MAX_TILT = 0.0
+    param.WMAX_error = np.inf
+    param.UMAX = np.inf
+    param.sfc_blank = -np.inf
+    U0 = np.copy(adcp_realtime.U)[np.asarray(param.index_bins), :]
+
+    good = np.isfinite(glider.sound_velocity)
+    expected = np.interp(
+        adcp_realtime.time, glider.ctd_time[good], glider.sound_velocity[good], left=np.nan, right=np.nan
+    )
+    assert np.isnan(expected).any()
+    expected[np.isnan(expected)] = np.nanmedian(expected)
+
+    result = ADCP.CleanADCP(adcp_realtime, glider, param)
+    assert result is not None
+    np.testing.assert_allclose(result.U, U0 * expected / adcp_svel)
+
+
+def test_clean_adcp_tilt_mask_tests_the_ad2cp_tilt_factor():
+    # As ad2cp_matlab: the max-tilt mask tests TiltFactor_ad2cp (the AD2CP's beams are set for a 17.4 degree
+    # pitch), not TiltFactor. Give two mid-dive ensembles opposite answers under the two tests.
+    adcp_realtime, glider, gps, param = _load_raw()
+    param.MAX_TILT = 0.8
+    param.WMAX_error = np.inf
+    param.UMAX = np.inf
+    param.sfc_blank = -np.inf
+    param.depth_max = np.inf
+    mid = adcp_realtime.time.size // 2
+    kept, masked = mid, mid + 1
+    adcp_realtime.TiltFactor[kept], adcp_realtime.TiltFactor_ad2cp[kept] = -0.7, 0.95  # old test masked it
+    adcp_realtime.TiltFactor[masked], adcp_realtime.TiltFactor_ad2cp[masked] = -0.95, 0.7  # old test kept it
+    t_kept, t_masked = adcp_realtime.time[kept], adcp_realtime.time[masked]
+    result = ADCP.CleanADCP(adcp_realtime, glider, param)
+    assert result is not None
+    (i_kept,) = np.nonzero(result.time == t_kept)[0]
+    assert np.isfinite(result.U[:, i_kept]).any()
+    assert t_masked not in result.time  # all-NaN ensembles are dropped
+
+
+def test_clean_adcp_surface_blank_includes_its_depth():
+    # As ad2cp_matlab: blank Z <= sfc_blank (Python had Z < sfc_blank). Set sfc_blank to a measured depth:
+    # that bin is blanked, deeper ones aren't.
+    def clean(sfc_blank: float) -> ADCPFiles.ADCPRealtimeData:
+        adcp_realtime, glider, gps, param = _load_raw()
+        param.MAX_TILT = 0.0
+        param.WMAX_error = np.inf
+        param.UMAX = np.inf
+        param.depth_max = np.inf
+        param.sfc_blank = sfc_blank
+        result = ADCP.CleanADCP(adcp_realtime, glider, param)
+        assert result is not None
+        return result
+
+    unblanked = clean(-np.inf)
+    good = np.isfinite(unblanked.U) & np.isfinite(unblanked.Z)
+    j = int(np.nanargmax(np.where(good, unblanked.Z, np.nan).max(axis=0)))  # the deepest-reaching ensemble
+    i = int(np.nanargmin(np.where(good[:, j], unblanked.Z[:, j], np.nan)))  # its shallowest good bin
+    depth = float(unblanked.Z[i, j])
+    blanked = clean(depth)
+    # Ensembles left with no good bins are dropped, so match by time
+    (k,) = np.nonzero(blanked.time == unblanked.time[j])[0]
+    assert np.isnan(blanked.U[i, k])
+    deeper = good[:, j] & (unblanked.Z[:, j] > depth)
+    assert deeper.any()
+    np.testing.assert_array_equal(blanked.U[deeper, k], unblanked.U[deeper, j])
+
+
 def test_clean_adcp_all_nan_sound_velocity_returns_none(capsys: pytest.CaptureFixture[str]):
     adcp_realtime, glider, gps, param = _load_raw()
     glider.sound_velocity = np.full_like(glider.sound_velocity, np.nan)
@@ -89,12 +185,43 @@ def test_clean_adcp_all_nan_sound_velocity_returns_none(capsys: pytest.CaptureFi
     assert "Failed interpolation of nans in sound velocity" in capsys.readouterr().err
 
 
-def test_clean_adcp_warns_when_deeper_than_depth_max(capsys: pytest.CaptureFixture[str]):
-    adcp_realtime, glider, gps, param = _load_raw()
-    param.depth_max = 0.0
-    result = ADCP.CleanADCP(adcp_realtime, glider, param)
-    assert result is not None
+def test_clean_adcp_warns_when_deeper_than_depth_max_but_keeps_the_data(capsys: pytest.CaptureFixture[str]):
+    # As ad2cp_matlab (since 2024f): data deeper than depth_max is only warned about, not removed
+    def clean(depth_max: float) -> ADCPFiles.ADCPRealtimeData:
+        adcp_realtime, glider, gps, param = _load_raw()
+        param.depth_max = depth_max
+        result = ADCP.CleanADCP(adcp_realtime, glider, param)
+        assert result is not None
+        return result
+
+    unlimited = clean(np.inf)
+    assert "deeper than ocean grid" not in capsys.readouterr().err
+    limited = clean(0.0)
     assert "deeper than ocean grid" in capsys.readouterr().err
+    assert (unlimited.Z > 0.0)[np.isfinite(unlimited.U)].any()
+    for var_n in ["U", "V", "W"]:
+        np.testing.assert_array_equal(limited[var_n], unlimited[var_n])
+
+
+@pytest.mark.parametrize("n_ens,enough", [(0, False), (2, False), (3, True)])
+def test_enough_for_inverse_needs_three_ensembles(n_ens: int, enough: bool, capsys: pytest.CaptureFixture[str]):
+    # As ad2cp_matlab_processing.m: the inverse runs only when cleaning left more than two ensembles
+    cleaned, _gps, _glider, _param = _load_cleaned()
+    cleaned.U = cleaned.U[:, :n_ens]
+    assert ADCP.enough_for_inverse(cleaned) is enough
+    assert ("no inverse for this dive" in capsys.readouterr().err) is not enough
+
+
+def test_enough_for_inverse_corrupt_velocities_cleaned_away(capsys: pytest.CaptureFixture[str]):
+    # sg180 SMODE2 from dive 162: realtime velocities of ~1e255 - UMAX removes every ensemble, so the dive is
+    # skipped with a warning (the inverse used to fail on the empty data)
+    adcp_realtime, glider, _gps, param = _load_raw()
+    adcp_realtime.U[:] = 1e255
+    cleaned = ADCP.CleanADCP(adcp_realtime, glider, param)
+    assert cleaned is not None
+    assert cleaned.U.shape[1] == 0
+    assert not ADCP.enough_for_inverse(cleaned)
+    assert "0 ADCP ensemble(s) left after cleaning" in capsys.readouterr().err
 
 
 def test_inverse_populates_inverse_tmp_debug_dict():
@@ -146,3 +273,44 @@ def test_inverse_w_ocn_dnup_nonconvergence_raises(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(ADCPUtils, "interp_nm", lambda *_args, **_kwargs: None)
     with pytest.raises(ValueError, match="interp_nm failed to converge"):
         ADCP.Inverse(cleaned, gps, glider, weights, param, None)
+
+
+def test_dense_b_list_drops_empty_and_densifies_sparse():
+    dense = np.array([1.0, 2.0])
+    sparse_col = sp.sparse.csr_array(np.array([[3.0], [4.0]]))
+    result = ADCP._dense_b_list([dense, [], sparse_col])
+    assert len(result) == 2
+    np.testing.assert_array_equal(np.hstack(result), [1.0, 2.0, 3.0, 4.0])
+
+
+def test_solve_matches_a_direct_least_squares_solve():
+    rng = np.random.default_rng(0)
+    a = rng.standard_normal((40, 10))
+    b = rng.standard_normal(40)
+    m = ADCP._solve(sp.sparse.csr_array(a), b, "Test")
+    np.testing.assert_allclose(m, np.linalg.lstsq(a, b, rcond=None)[0], rtol=1e-12, atol=1e-14)
+
+
+def test_solve_converges_beyond_lsqrs_default_iteration_limit():
+    # lsqr's default limit (2 x unknowns) stopped short on real dives (sg135 NORSE_Sep21 dive 25, off by up to
+    # 10 m/s). A system with condition number 1e4 that needs more: the default fails, _solve doesn't.
+    rng = np.random.default_rng(0)
+    n = 60
+    u, _ = np.linalg.qr(rng.standard_normal((2 * n, n)))
+    v, _ = np.linalg.qr(rng.standard_normal((n, n)))
+    a = u @ np.diag(np.logspace(0, -4, n)) @ v.T
+    b = rng.standard_normal(2 * n)
+    expected = np.linalg.lstsq(a, b, rcond=None)[0]
+    tol = {"atol": ADCP.LSQR_TOL, "btol": ADCP.LSQR_TOL, "conlim": ADCP.LSQR_CONLIM}
+    assert sp.sparse.linalg.lsqr(sp.sparse.csr_array(a), b, **tol)[1] == 7  # the default stops at its limit
+    m = ADCP._solve(sp.sparse.csr_array(a), b, "Test")
+    np.testing.assert_allclose(m, expected, rtol=1e-9, atol=1e-9)
+
+
+def test_solve_warns_when_lsqr_stops_early(monkeypatch: pytest.MonkeyPatch):
+    warnings: list[str] = []
+    monkeypatch.setattr(ADCP, "log_warning", lambda msg, *args, **kwargs: warnings.append(msg))
+    monkeypatch.setattr(ADCP, "LSQR_CONLIM", 1.0)  # any real matrix exceeds it: istop 3
+    ADCP._solve(sp.sparse.csr_array(np.diag([1.0, 1e-3])), np.array([1.0, 1.0]), "Test")
+    assert len(warnings) == 1
+    assert "Test inverse: lsqr stopped early (istop 3" in warnings[0]

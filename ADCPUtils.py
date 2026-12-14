@@ -162,53 +162,6 @@ def open_netcdf_file(
     return ds
 
 
-def intnan(y: NDArray[np.float64]) -> NDArray[np.float64] | None:
-    """Interpolates over NaNs.
-
-    Leading and trailing NaNs are replaced with the first/last non-nan value.
-    Works on one dimensional items only.
-
-    Args:
-        y: Array to interpolate over, updated in place.
-
-    Returns:
-        ``y``, with interior NaNs interpolated over, or None if ``y`` has no
-        non-NaN values to interpolate from.
-    """
-    sz = y.size
-    good_mask = np.logical_not(np.isnan(y))
-    i_good = np.squeeze(np.nonzero(good_mask))
-    if i_good.size == 0:
-        log_error("No good points - cannot interpolate over nans")
-        return None
-    # Fill in the tails
-    y[0 : np.min(i_good)] = y[np.min(i_good)]
-    y[np.max(i_good) + 1 :] = y[np.max(i_good)]
-    # Regen mask now that the tails are filled in
-    good_mask = np.logical_not(np.isnan(y))
-    i_good = np.nonzero(good_mask)
-    t = np.arange(sz)
-    f = scipy.interpolate.interp1d(
-        t[good_mask],
-        y[good_mask],
-        # bounds_error=False,
-        # fill_value="extrapolate",
-    )
-    y[np.logical_not(good_mask)] = f(t[np.logical_not(good_mask)])
-    return y
-
-
-# function dx = lon_to_m(dlon, alat)
-# % dx = lon_to_m(dlon, alat)
-# % dx   = longitude difference in meters
-# % dlon = longitude difference in degrees
-# % alat = average latitude between the two fixes
-
-# rlat = alat * pi/180;
-# p = 111415.13 * cos(rlat) - 94.55 * cos(3 * rlat);
-# dx = dlon .* p;
-
-
 def lon_to_m(dlon: NDArray[np.float64], alat: np.float64) -> NDArray[np.float64]:
     """Converts a longitude difference to a distance in meters.
 
@@ -275,6 +228,24 @@ def latlon2xy(ll: NDArray[np.complex128], ll0: np.complex128) -> NDArray[np.comp
     return xy * 1e-3
 
 
+def unwrap(phase: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Unwraps phase angles as MATLAB's unwrap does: NaNs are skipped, not spread.
+
+    np.unwrap turns everything after a NaN into NaN; MATLAB unwraps the finite values across it and leaves the
+    NaN in place. (A single NaN in a dive's eng_head made the flight-model velocity NaN for the rest of the dive.)
+
+    Args:
+        phase: Angles, in radians.
+
+    Returns:
+        The unwrapped angles, NaN where ``phase`` is NaN.
+    """
+    out = np.array(phase, dtype=np.float64)
+    finite = np.isfinite(out)
+    out[finite] = np.unwrap(out[finite])
+    return out
+
+
 def IT_sg_interp_AP(
     x: NDArray[np.float64], y: NDArray[np.complex128], xi: NDArray[np.float64]
 ) -> NDArray[np.complex128]:
@@ -322,7 +293,7 @@ def IT_sg_interp_AP(
     # yi = Ai.*exp(1i*Pi);
 
     # Phase - a little more tricky
-    P = np.unwrap(np.angle(y[ii]))
+    P = unwrap(np.angle(y[ii]))
     if np.shape(x[ii])[0] == 1:
         Pi = P[ii]
     else:
@@ -423,7 +394,12 @@ def interp_nm(
     index = np.nonzero(np.logical_and(np.isfinite(x), np.isfinite(y)))[0]
     if np.shape(index)[0] <= 2:
         return np.zeros(np.shape(xi)[0]) * np.nan
-    P = np.polyfit(x[index] - x[index[0]], y[index], 1)
+    xs, ys = x[index], y[index]
+    if np.ptp(xs) == 0:
+        # Every x the same (e.g. a cast stuck at one depth): numpy's polyfit fails; MATLAB's returns [0 mean(y)],
+        # and the flag_sign == 0 branch below
+        return np.full(np.shape(xi)[0], np.mean(ys))
+    P = np.polyfit(xs - xs[0], ys, 1)
     flag_sign = int(np.sign(P[0]))
     if flag_sign == 0:
         retval: NDArray[np.float64] = np.ones(np.shape(xi)[0]) * P[1]
@@ -437,8 +413,9 @@ def interp_nm(
     #     Y= sortrows([x(index)  y(index) ] , 1*flag_sign);
     # end
 
-    indicies = np.argsort(x)[::flag_sign]
-    Y = np.vstack((x[index], y[index])).T[indicies, :]
+    # sortrows is stable, descending too: equal x keep their order (a reversed ascending sort would swap them)
+    order = np.argsort(xs * flag_sign, kind="stable")
+    Y = np.vstack((xs, ys)).T[order, :]
 
     dy = np.nanmedian(np.diff(Y[:, 0]))
     if np.abs(dy) < 1e-5:
@@ -474,6 +451,24 @@ def interp_nm(
 # for n=1:length(in)
 #   [~,in(n)]=min(abs(x-y(n)));
 # end
+
+
+def colon(a: float, step: float, b: float) -> NDArray[np.float64]:
+    """Returns MATLAB's ``a:step:b`` - unlike ``np.arange``, it includes ``b`` when it lies on the grid.
+
+    Like MATLAB, ``b`` counts as on the grid when it is within rounding error of it.
+
+    Args:
+        a: The first value.
+        step: The spacing, > 0.
+        b: The last value allowed.
+
+    Returns:
+        ``a``, ``a + step``, ... up to and including the last value not past ``b`` (empty when ``b < a``).
+    """
+    tol = 2.0 * np.finfo(np.float64).eps * max(abs(a), abs(b)) / step
+    n = int(np.floor((b - a) / step + tol))
+    return a + np.arange(n + 1, dtype=np.float64) * step
 
 
 # From https://stackoverflow.com/questions/40890960/numpy-scipy-equivalent-of-matlabs-sparse-function
@@ -665,7 +660,8 @@ def CreateNCVar(
 
     # Check for scalar variables
     if np.ndim(inp_data) == 0:
-        if inp_data == np.nan:
+        # NaN never compares equal (inp_data == np.nan was always False), so test it
+        if np.issubdtype(np.asarray(inp_data).dtype, np.floating) and np.isnan(inp_data):
             inp_data = template[key_name].nc_attribs.FillValue
     elif not is_str:
         inp_data[np.isnan(inp_data)] = template[key_name].nc_attribs.FillValue

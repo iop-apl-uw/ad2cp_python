@@ -93,9 +93,20 @@ def test_open_netcdf_file_open_failure_returns_none(tmp_path: pathlib.Path):
     assert ADCPUtils.open_netcdf_file(missing, mode="r") is None
 
 
-def test_intnan_all_nan_returns_none():
-    y = np.array([np.nan, np.nan, np.nan])
-    assert ADCPUtils.intnan(y) is None
+def test_colon_includes_end_on_the_grid():
+    np.testing.assert_array_equal(ADCPUtils.colon(0.0, 15.0, 45.0), [0.0, 15.0, 30.0, 45.0])
+    np.testing.assert_array_equal(ADCPUtils.colon(0.0, 15.0, 50.0), [0.0, 15.0, 30.0, 45.0])
+
+
+def test_colon_end_within_rounding_counts_as_on_the_grid():
+    a = 1.7e9
+    step = 0.1 * 3  # not exactly 0.3
+    b = a + 10 * 0.3
+    assert ADCPUtils.colon(a, step, b).size == 11
+
+
+def test_colon_empty_when_end_before_start():
+    assert ADCPUtils.colon(10.0, 1.0, 5.0).size == 0
 
 
 def test_it_sg_interp_ap_single_finite_point():
@@ -246,3 +257,71 @@ def test_isosurface_no_crossing_returns_nan():
     temp = xr.DataArray(range(10), coords={"depth": range(10)})
     result = ADCPUtils.isoSurface(temp, 100.0, dim="depth")
     assert np.isnan(float(result))
+
+
+def test_interp1d_extends_both_ends_with_nearest_value():
+    # New times reach past the data at both ends: the end values are held
+    result = ADCPUtils.interp1d(np.array([10.0, 20.0]), np.array([1.0, 3.0]), np.array([0.0, 15.0, 30.0]))
+    np.testing.assert_allclose(result, [1.0, 2.0, 3.0])
+
+
+def test_create_nc_var_scalar_nan_written_as_fill_value(tmp_path: pathlib.Path):
+    # Regression: "inp_data == np.nan" is never true, so a scalar NaN went out as NaN, not the FillValue
+    var_meta = ADCPConfig.LoadVarMeta(pathlib.Path(ADCPUtils.__file__).parent / "config" / "var_meta.yml")
+    with netCDF4.Dataset(tmp_path / "out.nc", "w") as dso:
+        ADCPUtils.CreateNCVar(dso, var_meta, "dz", np.nan)
+    with netCDF4.Dataset(tmp_path / "out.nc", "r") as dsi:
+        var = dsi.variables[var_meta["dz"].nc_varname]
+        assert np.ma.is_masked(var[...])
+        var.set_auto_mask(False)
+        assert var[...] == var_meta["dz"].nc_attribs.FillValue
+
+
+def test_unwrap_skips_nans_as_matlab_does():
+    # MATLAB R2023b: unwrap([NaN 0 3 NaN 6.5 NaN NaN 10 1 -2 NaN 4 NaN])
+    phase = np.array([np.nan, 0, 3, np.nan, 6.5, np.nan, np.nan, 10, 1, -2, np.nan, 4, np.nan])
+    matlab = [np.nan, 0, 3, np.nan, 0.216814692820414, np.nan, np.nan, -2.56637061435917, -5.28318530717959,
+              -8.28318530717959, np.nan, -8.56637061435917, np.nan]
+    np.testing.assert_allclose(ADCPUtils.unwrap(phase), matlab, rtol=1e-14, atol=1e-14)
+
+
+def test_course_interp_heading_after_a_nan_heading_is_kept():
+    # One NaN heading (sg180 SMODE2 dive 74's eng_head) made every later interpolated heading NaN
+    time = np.arange(10.0)
+    heading = np.array([350.0, 355, 0, 5, np.nan, 15, 20, 25, 30, 35])
+    new_time = np.arange(0.5, 9.0)
+    result = ADCPUtils.course_interp(time, heading, new_time)
+    assert np.isnan(result[3:5]).all()  # the two intervals touching the NaN
+    np.testing.assert_allclose(result[5:], [17.5, 22.5, 27.5, 32.5])
+    np.testing.assert_allclose(result[:3], [352.5, 357.5, 2.5])
+
+
+@pytest.mark.parametrize(
+    "x,y,xi,matlab",
+    [
+        # Descending x with ties: MATLAB's sortrows keeps tied rows in order (sg528 EKAMSAT_Apr24 dive 197's up
+        # cast came out up to 26 s off with a reversed ascending sort)
+        (
+            [5.0, 4, 4, 3, 2, 2, 2, 1],
+            [0.0, 10, 20, 30, 40, 50, 60, 70],
+            [1.5, 2, 2.5, 4, 4.5],
+            [64.998999799959989, 40, 35, 10, 5],
+        ),
+        # A NaN in x: the sort covers the finite rows only
+        (
+            [1.0, np.nan, 2, 3, 2.5, 4, 5],
+            [0.0, 5, 10, 20, 30, 40, 50],
+            [1.5, 2.2, 3.5, 4.5],
+            [5, 18.000000000000007, 30, 45],
+        ),
+        # Every x the same (sg196 ARCTERX_Jan25 dive 18's up cast stuck at 998.3 m): numpy's polyfit fails;
+        # MATLAB returns the mean (to the last digit: 4.0000000000000009)
+        ([7.0] * 6, [1.0, 2, 3, 4, 5, 9], [1.0, 7, 9], [4.0, 4.0, 4.0]),
+    ],
+    ids=["descending_ties", "nan_in_x", "flat_x"],
+)
+def test_interp_nm_matches_matlab(x: list[float], y: list[float], xi: list[float], matlab: list[float]):
+    # MATLAB R2023b, ad2cp_matlab utils/interp_nm.m on the same inputs
+    result = ADCPUtils.interp_nm(np.array(x), np.array(y), np.array(xi))
+    assert result is not None
+    np.testing.assert_allclose(result, matlab, rtol=1e-15, atol=1e-14)
