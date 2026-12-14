@@ -394,7 +394,12 @@ def interp_nm(
     index = np.nonzero(np.logical_and(np.isfinite(x), np.isfinite(y)))[0]
     if np.shape(index)[0] <= 2:
         return np.zeros(np.shape(xi)[0]) * np.nan
-    P = np.polyfit(x[index] - x[index[0]], y[index], 1)
+    xs, ys = x[index], y[index]
+    if np.ptp(xs) == 0:
+        # Every x the same (e.g. a cast stuck at one depth): numpy's polyfit fails; MATLAB's returns [0 mean(y)],
+        # and the flag_sign == 0 branch below
+        return np.full(np.shape(xi)[0], np.mean(ys))
+    P = np.polyfit(xs - xs[0], ys, 1)
     flag_sign = int(np.sign(P[0]))
     if flag_sign == 0:
         retval: NDArray[np.float64] = np.ones(np.shape(xi)[0]) * P[1]
@@ -408,8 +413,9 @@ def interp_nm(
     #     Y= sortrows([x(index)  y(index) ] , 1*flag_sign);
     # end
 
-    indicies = np.argsort(x)[::flag_sign]
-    Y = np.vstack((x[index], y[index])).T[indicies, :]
+    # sortrows is stable, descending too: equal x keep their order (a reversed ascending sort would swap them)
+    order = np.argsort(xs * flag_sign, kind="stable")
+    Y = np.vstack((xs, ys)).T[order, :]
 
     dy = np.nanmedian(np.diff(Y[:, 0]))
     if np.abs(dy) < 1e-5:

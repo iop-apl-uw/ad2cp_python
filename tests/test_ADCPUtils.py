@@ -294,3 +294,34 @@ def test_course_interp_heading_after_a_nan_heading_is_kept():
     assert np.isnan(result[3:5]).all()  # the two intervals touching the NaN
     np.testing.assert_allclose(result[5:], [17.5, 22.5, 27.5, 32.5])
     np.testing.assert_allclose(result[:3], [352.5, 357.5, 2.5])
+
+
+@pytest.mark.parametrize(
+    "x,y,xi,matlab",
+    [
+        # Descending x with ties: MATLAB's sortrows keeps tied rows in order (sg528 EKAMSAT_Apr24 dive 197's up
+        # cast came out up to 26 s off with a reversed ascending sort)
+        (
+            [5.0, 4, 4, 3, 2, 2, 2, 1],
+            [0.0, 10, 20, 30, 40, 50, 60, 70],
+            [1.5, 2, 2.5, 4, 4.5],
+            [64.998999799959989, 40, 35, 10, 5],
+        ),
+        # A NaN in x: the sort covers the finite rows only
+        (
+            [1.0, np.nan, 2, 3, 2.5, 4, 5],
+            [0.0, 5, 10, 20, 30, 40, 50],
+            [1.5, 2.2, 3.5, 4.5],
+            [5, 18.000000000000007, 30, 45],
+        ),
+        # Every x the same (sg196 ARCTERX_Jan25 dive 18's up cast stuck at 998.3 m): numpy's polyfit fails;
+        # MATLAB returns the mean (to the last digit: 4.0000000000000009)
+        ([7.0] * 6, [1.0, 2, 3, 4, 5, 9], [1.0, 7, 9], [4.0, 4.0, 4.0]),
+    ],
+    ids=["descending_ties", "nan_in_x", "flat_x"],
+)
+def test_interp_nm_matches_matlab(x: list[float], y: list[float], xi: list[float], matlab: list[float]):
+    # MATLAB R2023b, ad2cp_matlab utils/interp_nm.m on the same inputs
+    result = ADCPUtils.interp_nm(np.array(x), np.array(y), np.array(xi))
+    assert result is not None
+    np.testing.assert_allclose(result, matlab, rtol=1e-15, atol=1e-14)

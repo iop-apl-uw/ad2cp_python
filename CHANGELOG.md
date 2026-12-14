@@ -51,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `ADCPUtils.interp_nm` (the down/up-cast time pairing in the inverse) now matches MATLAB's: tied depths keep
+  their order in a descending sort (they were swapped - sg528 EKAMSAT_Apr24 dive 197's up cast was up to 26 s
+  off), the sort covers only the finite points (it ran over all of x, misaligning rows when depths had NaNs),
+  and a cast whose depths are all the same (sg196 ARCTERX_Jan25 dive 18) gets the mean time, where numpy's
+  polyfit failed and the dive was lost.
 - The inverse's least-squares solve (lsqr) could stop at its iteration limit before converging (sg135
   NORSE_Sep21 and several SMODE2 dives: velocities off by up to 10 m/s, with an "lsqr stopped early" warning).
   The limit is now 20x the unknowns; those dives match ad2cp_matlab.
