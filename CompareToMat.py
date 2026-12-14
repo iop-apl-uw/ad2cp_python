@@ -59,9 +59,9 @@ TESTDATA_DIR = pathlib.Path(__file__).parent / "testdata"
 REF_DIR = TESTDATA_DIR / "matlab_ref"
 
 # The stages, in processing order. The raw stages run only for fixtures with raw files (sc<dive>*/ad2cp.dao);
-# raw_load, raw_clean and raw_inverse are in the reference files too, compared once their port is done.
+# raw_inverse is in the reference files too, compared once its port is done.
 REALTIME_STAGES = ("realtime_files", "realtime_clean", "realtime_inverse")
-RAW_STAGES = ("raw_nortek",)
+RAW_STAGES = ("raw_nortek", "raw_load", "raw_clean")
 STAGES = REALTIME_STAGES + RAW_STAGES
 
 # Default tolerances: np.isclose(py, mat, rtol, atol) - pure arithmetic agrees to rounding
@@ -202,6 +202,11 @@ def settings_from_reference(ref: dict[str, Any]) -> tuple[ADCPConfig.Params, ADC
         WMAX_error=float(p["WMAX_error"]),
         UMAX=float(p["UMAX"]),
         up_looking=bool(p["UP_LOOKING"]),
+        Cmin=float(p["Cmin"]),
+        # load_raw takes 0 when the config sets none
+        dheading=float(p.get("dheading", 0.0)),
+        dpitch=float(p.get("dpitch", 0.0)),
+        droll=float(p.get("droll", 0.0)),
     )
     weights = ADCPConfig.Weights()
     for name, value in ref["weights_in"].items():
@@ -240,9 +245,18 @@ class PythonDive:
     # raw_nortek reference: N_<file>_<part>, counted from 1
     raw_files: list[str] = dataclasses.field(default_factory=list)
     nortek: dict[str, ADCPRaw.NortekAverage] = dataclasses.field(default_factory=dict)
+    # The raw data loaded (load_raw) and cleaned (None when there are no raw files)
+    raw_load: ADCPFiles.ADCPRealtimeData | None = None
+    raw_clean: ADCPFiles.ADCPRealtimeData | None = None
 
 
-def run_raw(result: PythonDive, raw_dir: pathlib.Path, dive: int, testdata_dir: pathlib.Path) -> None:
+def run_raw(
+    result: PythonDive,
+    raw_dir: pathlib.Path,
+    dive: int,
+    testdata_dir: pathlib.Path,
+    param: ADCPConfig.Params,
+) -> None:
     """Runs the raw processing on one dive, adding each stage's result to ``result``.
 
     Args:
@@ -250,11 +264,23 @@ def run_raw(result: PythonDive, raw_dir: pathlib.Path, dive: int, testdata_dir: 
         raw_dir: The directory holding the dive's sc<dive>*/ad2cp.dao files.
         dive: The dive number.
         testdata_dir: The directory the file names in the result are relative to.
+        param: Processing parameters, as the realtime run left them (time_limits set).
+
+    Raises:
+        RuntimeError: The cleaning fails.
     """
-    for k, filename in enumerate(ADCPRaw.dive_files(raw_dir, dive), 1):
+    files = ADCPRaw.dive_files(raw_dir, dive)
+    for k, filename in enumerate(files, 1):
         result.raw_files.append(filename.relative_to(testdata_dir).as_posix())
         for c, part in enumerate(ADCPRaw.read_nortek(filename), 1):
             result.nortek[f"N_{k}_{c}"] = part
+    adcp = ADCPRaw.load_raw(files, param, result.glider)
+    if adcp is None:
+        return
+    result.raw_load = copy.deepcopy(adcp)
+    if ADCP.CleanADCP(adcp, result.glider, param) is None:
+        raise RuntimeError(f"Cleaning failed for the raw data in {raw_dir}")
+    result.raw_clean = adcp
 
 
 def run_realtime(ncf_name: pathlib.Path, param: ADCPConfig.Params, weights: ADCPConfig.Weights) -> PythonDive:
@@ -328,6 +354,33 @@ _D_VARS = (
     "Wocn_solution",
 )
 
+def _raw(r: PythonDive, stage: str) -> ADCPFiles.ADCPRealtimeData:
+    """The loaded or cleaned raw data, for the raw stages' accessors.
+
+    Args:
+        r: The Python processing's state.
+        stage: raw_load or raw_clean.
+
+    Returns:
+        The data.
+
+    Raises:
+        ValueError: Python found no raw data.
+    """
+    adcp = r.raw_load if stage == "raw_load" else r.raw_clean
+    if adcp is None:
+        raise ValueError(f"no Python {stage}")
+    return adcp
+
+
+# The raw data's MATLAB names, where they differ from the Python ones
+_RAW_NAMES = {"Heading": "heading", "Pitch": "pitch", "Roll": "roll", "CellSize": "cellSize"}
+_RAW_LOAD_VARS = (
+    "U", "V", "W", "Z", "Z0", "time", "TiltFactor", "TiltFactor_ad2cp", "C", "A", "Ux", "Uy", "Uz",
+    "Heading", "Pitch", "Roll", "Svel", "Range", "CellSize",
+)  # fmt: skip
+
+
 def _inverse(r: PythonDive) -> tuple[ADCPFiles.ADCPInverseResults, ADCPFiles.ADCPProfile]:
     """The inverse's results, for the realtime_inverse accessors (compare_stage checks they exist first).
 
@@ -373,6 +426,16 @@ STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
         _var(f"adcp_realtime.{name}", lambda r, name=name: getattr(r.clean, name))
         for name in ("time", "Z0", "Z", "U0", "V0", "W0", "U", "V", "W")
     ),
+    **{
+        stage: tuple(
+            _var(
+                f"adcp_raw.{name}",
+                lambda r, name=name, stage=stage: getattr(_raw(r, stage), _RAW_NAMES.get(name, name)),
+            )
+            for name in _RAW_LOAD_VARS + (("U0", "V0", "W0") if stage == "raw_clean" else ())
+        )
+        for stage in ("raw_load", "raw_clean")
+    },
     "realtime_inverse": (
         *(
             _var(
@@ -502,6 +565,8 @@ def compare_stage(ref: dict[str, Any], result: PythonDive, stage: str) -> list[M
     """
     if stage == "raw_nortek":
         return _compare_nortek(ref, result)
+    if stage in ("raw_load", "raw_clean") and getattr(result, stage) is None:
+        return [Mismatch(stage, "MATLAB has raw data; Python found none")]
     if stage == "realtime_inverse" and result.D is None:
         return [Mismatch("inverse", "MATLAB ran it; Python skipped it (too few ensembles after cleaning)")]
     mismatches = []
@@ -534,7 +599,7 @@ def compare_fixture(
     param, weights = settings_from_reference(files_ref)
     result = run_realtime(dive_netcdf(files_ref, testdata_dir), param, weights)
     raw_dir = testdata_dir / mat_value(files_ref["ref_info"]["input_dir"])
-    run_raw(result, raw_dir, int(mat_value(files_ref["glider"]["dive"])), testdata_dir)
+    run_raw(result, raw_dir, int(mat_value(files_ref["glider"]["dive"])), testdata_dir, param)
     report = {}
     for stage in STAGES:
         if (ref_dir / f"{fixture}_{stage}.mat").exists():

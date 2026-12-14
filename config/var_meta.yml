@@ -659,6 +659,46 @@ use_glider_compass:
     units: bool
   nc_type: i
   decimal_pts: -1
+Cmin:
+  nc_dimensions: []
+  nc_varname: ad2cp_param_Cmin
+  nc_attribs:
+    FillValue: -999
+    description: Raw processing - minimum beam correlation; bins below it are dropped
+    coverage_content_type: auxiliaryInformation
+    units: percent
+  nc_type: f
+  decimal_pts: 1
+dheading:
+  nc_dimensions: []
+  nc_varname: ad2cp_param_dheading
+  nc_attribs:
+    FillValue: -999
+    description: Raw processing - mission-long correction added to the heading
+    coverage_content_type: auxiliaryInformation
+    units: degrees
+  nc_type: f
+  decimal_pts: 1
+dpitch:
+  nc_dimensions: []
+  nc_varname: ad2cp_param_dpitch
+  nc_attribs:
+    FillValue: -999
+    description: Raw processing - mission-long correction added to the pitch
+    coverage_content_type: auxiliaryInformation
+    units: degrees
+  nc_type: f
+  decimal_pts: 1
+droll:
+  nc_dimensions: []
+  nc_varname: ad2cp_param_droll
+  nc_attribs:
+    FillValue: -999
+    description: Raw processing - mission-long correction added to the roll
+    coverage_content_type: auxiliaryInformation
+    units: degrees
+  nc_type: f
+  decimal_pts: 1
 time_limits:
   nc_dimensions: ["time_limits_dim"]
   nc_varname: ad2cp_param_time_limits

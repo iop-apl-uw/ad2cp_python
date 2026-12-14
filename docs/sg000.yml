@@ -27,6 +27,12 @@ params:
   UMAX: 0.5
   # Is the ADCP mounted upward or downward looking
   up_looking: True
+  # Raw processing only: minimum beam correlation (percent) - bins below it are dropped
+  Cmin: 20.0
+  # Raw processing only: mission-long corrections added to the heading, pitch and roll (degrees)
+  dheading: 0.0
+  dpitch: 0.0
+  droll: 0.0
   
 weights:
   W_MEAS: 1.0  # measurement weight: ~ 1/(0.05);

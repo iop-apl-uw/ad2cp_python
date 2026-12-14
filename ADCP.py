@@ -137,17 +137,20 @@ def CleanADCP(
         if len(var_s) > 1 and var_s[0] == NB:
             adcp[var_n] = adcp[var_n][param.index_bins, :]
 
-    # GBS 2024/06/13 - Not in realtime processing
-    #
     # % Correlation mask
     # if isfield(adcp,'C')
     #   if size(adcp.C,2)==size(adcp.U,2)
-    #   Cmin = 20;
-    #   mask = adcp.C<Cmin;
+    #   mask = adcp.C<param.Cmin;
     #   adcp.U(mask) = NaN;
     #   adcp.V(mask) = NaN;
     #   end
     # end
+    # Raw data only (the realtime files carry no correlation). MATLAB's load_raw averages C over every ensemble,
+    # not just those within the time limits; when some fall outside, the sizes differ and the mask is skipped.
+    if adcp.C.ndim == 2 and adcp.C.shape[1] == np.shape(adcp.U)[1] and adcp.C.size:
+        corr_mask = adcp.C < param.Cmin  # noqa: SIM300 - ruff takes adcp.C for a constant
+        for var_n in ["U", "V"]:
+            adcp[var_n][corr_mask] = np.nan
 
     # % surface mask
     # % mask = adcp.Z<(adcp.Z0*0.1+adcp.CellSize) | adcp.Z<sfc_blank;

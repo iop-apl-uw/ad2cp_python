@@ -53,6 +53,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fixtures (`raw_nortek` stage). The scicon's copy of the instrument configuration is always cut short, so, as
   in MATLAB, it is dropped; Burst, Echo and Text records are skipped. `CompareToMat` reads MATLAB char arrays by
   their class (uint16 data stays numeric) and gives 3-D arrays in MATLAB's axis order.
+- `ADCPRaw.load_raw` (with `rotate`): a dive's raw files to Earth-frame velocities, as ad2cp_matlab's
+  `ad2cp_matlab_load_raw.m` and `Nortek_Rotate_LR.m` - the glider's heading, pitch and roll (turned for the
+  pre-2023 backwards mount), the fixed descent/climb beam transformations by beam map (others left NaN), single
+  precision as in MATLAB. It and `ADCP.CleanADCP` on the raw data match MATLAB on the five raw fixtures
+  (`raw_load`, `raw_clean` stages; velocities, depths and correlations exactly).
+- `ADCP.CleanADCP`: the correlation mask (bins below `Cmin` dropped from U and V) for data that carries beam
+  correlations - the raw data; the realtime data has none and is unchanged.
+- Settings for the raw processing: `Cmin` (default 20 percent) and the mission-long corrections `dheading`,
+  `dpitch`, `droll` (degrees, default 0).
 
 ### Fixed
 

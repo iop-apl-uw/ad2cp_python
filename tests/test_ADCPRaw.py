@@ -32,6 +32,8 @@ import pathlib
 import numpy as np
 import pytest
 
+import ADCPConfig
+import ADCPFiles
 import ADCPRaw
 
 # A small real file: one (truncated) configuration record, then 10 Average records of 266 bytes
@@ -194,3 +196,80 @@ def test_read_nortek_chunk_without_average_records_is_skipped(tmp_path: pathlib.
     end = int(_starts(data)[-1]) + 266
     (avg,) = ADCPRaw.read_nortek(_write(tmp_path, bytes(data[:end]) + _config_record()))
     assert avg.time.size == 10
+
+
+# Larger files (the load skips files under 10 kB): 2022 (backwards mount) and 2024
+SG219 = pathlib.Path(__file__).parent.parent / "testdata" / "sg219_SMODE1" / "sc0275a" / "ad2cp.dao"
+SG265 = pathlib.Path(__file__).parent.parent / "testdata" / "downward" / "sc0004a" / "ad2cp.dao"
+
+
+def _instrument_compass(dheading: float = 0.0, dpitch: float = 0.0, droll: float = 0.0) -> ADCPConfig.Params:
+    return ADCPConfig.Params(
+        use_glider_compass=False, time_limits=np.array([0.0, 2e9]), dheading=dheading, dpitch=dpitch, droll=droll
+    )
+
+
+def _glider(magnetic_variation: float = 0.0) -> ADCPFiles.SGData:
+    glider = ADCPFiles.SGData()
+    glider.magnetic_variation = magnetic_variation
+    return glider
+
+
+@pytest.mark.parametrize(("path", "backwards"), [(SG219, True), (SG265, False)])
+def test_load_raw_instrument_compass_flips_the_backwards_mount(path: pathlib.Path, backwards: bool):
+    (avg,) = ADCPRaw.read_nortek(path)
+    adcp = ADCPRaw.load_raw([path], _instrument_compass(), _glider(magnetic_variation=10.0))
+    assert adcp is not None
+    sign = -1.0 if backwards else 1.0
+    np.testing.assert_allclose(adcp.pitch, sign * avg.Pitch.astype(np.float64))
+    np.testing.assert_allclose(adcp.roll, sign * avg.Roll.astype(np.float64))
+    turned = np.mod(avg.Heading.astype(np.float64) + 10.0 + (180.0 if backwards else 0.0), 360.0)
+    np.testing.assert_allclose(np.mod(adcp.heading, 360.0), turned, atol=1e-9)
+
+
+def test_load_raw_mission_corrections_are_added():
+    base = ADCPRaw.load_raw([SG265], _instrument_compass(), _glider())
+    corrected = ADCPRaw.load_raw([SG265], _instrument_compass(dheading=1.0, dpitch=2.0, droll=3.0), _glider())
+    assert base is not None and corrected is not None
+    np.testing.assert_allclose(corrected.heading - base.heading, 1.0)
+    np.testing.assert_allclose(corrected.pitch - base.pitch, 2.0)
+    np.testing.assert_allclose(corrected.roll - base.roll, 3.0)
+
+
+def test_load_raw_skips_small_files_and_returns_none_without_data():
+    # DAO is 5.6 kB
+    assert ADCPRaw.load_raw([DAO], _instrument_compass(), _glider()) is None
+    assert ADCPRaw.load_raw([], _instrument_compass(), _glider()) is None
+
+
+def test_load_raw_unknown_beam_map_is_left_nan(tmp_path: pathlib.Path):
+    data = np.fromfile(SG265, dtype=np.uint8).copy()
+    starts = _starts(data)
+    for i in starts[:3]:
+        data[i + ADCPRaw.HEADER_SIZE + 54 : i + ADCPRaw.HEADER_SIZE + 56] = [0x21, 0x03]  # 0x321
+    adcp = ADCPRaw.load_raw([_write(tmp_path, data)], _instrument_compass(), _glider())
+    assert adcp is not None
+    assert np.isnan(adcp.U[:, :3]).all() and np.isnan(adcp.Ux[:, :3]).all() and np.isnan(adcp.TiltFactor[:3]).all()
+    assert np.isfinite(adcp.TiltFactor[3:]).all()
+
+
+def test_load_raw_keeps_the_time_limits_and_looks_down():
+    (avg,) = ADCPRaw.read_nortek(SG265)
+    limits = np.array([avg.time[10], avg.time[-11]])
+    param = ADCPConfig.Params(use_glider_compass=False, time_limits=limits, up_looking=False)
+    adcp = ADCPRaw.load_raw([SG265], param, _glider())
+    assert adcp is not None
+    assert adcp.time.size == avg.time.size - 20
+    assert adcp.U.shape == (avg.NCells, avg.time.size - 20)
+    # The correlation isn't cut to the time limits (MATLAB's load_raw)
+    assert adcp.C.shape == (avg.NCells, avg.time.size)
+    assert (adcp.TiltFactor < 0).all()
+
+
+def test_rotate_level_north_is_identity_after_the_beam_transform():
+    vel = np.ones((2, 1, 3), dtype=np.float32)
+    xyz, enu, tilt = ADCPRaw.rotate(vel, np.array([90.0]), np.array([0.0]), np.array([0.0]), np.eye(3))
+    np.testing.assert_allclose(xyz, vel)
+    # Heading 90 (east): x forward points east, y (port) north
+    np.testing.assert_allclose(enu[:, 0, :], [[1.0, 1.0, 1.0]] * 2, atol=1e-6)
+    np.testing.assert_allclose(tilt, [1.0])

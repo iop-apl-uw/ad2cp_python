@@ -86,6 +86,12 @@ class Params(ExtendedDataClass.ExtendedDataClass):
     # For coordinateSystem==1 (instrument frame) realtime data, use the glider's own
     # compass (heading/pitch/roll) instead of the ADCP's, before transforming to Earth frame.
     use_glider_compass: bool = field(default=True)
+    # Raw processing: minimum beam correlation (percent) - bins below it are dropped (ad2cp_matlab's param.Cmin)
+    Cmin: float = field(default=20.0)
+    # Raw processing: mission-long corrections added to the heading, pitch and roll, in degrees
+    dheading: float = field(default=0.0)
+    dpitch: float = field(default=0.0)
+    droll: float = field(default=0.0)
 
     # Min and max time for each data set
     time_limits: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))

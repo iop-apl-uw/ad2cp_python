@@ -153,6 +153,9 @@ class ADCPRealtimeData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
     Z0: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     # Depth for each cell for each ensemble
     Z: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    # Raw data only: beam correlation and amplitude, averaged over the beams (cells x ensembles)
+    C: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty((0, 0))))
+    A: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty((0, 0))))
 
     # Load varaibles from netcdf files
     def adcp_namemapping(self, prefix: str) -> dict[str, map_t]:

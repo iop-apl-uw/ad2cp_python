@@ -40,6 +40,10 @@ from dataclasses import dataclass, field
 import numpy as np
 import numpy.typing as npt
 
+import ADCPConfig
+import ADCPFiles
+import ADCPRealtime
+import ADCPUtils
 import ExtendedDataClass
 
 if "BaseLog" in sys.modules:
@@ -58,6 +62,20 @@ ID_CONFIG = 0xFF
 HEADER_CHECKSUM_SEED = 140
 # MATLAB datenum of 1970-01-01
 DATENUM_1970 = 719529.0
+
+# Beam to glider (x forward, y port, z up) transformations for the glider AD2CP's three slanted beams, by beam map:
+# the descent's beams 1, 2 and 4 (0x421) and the climb's 2, 3 and 4 (0x432). The scicon's copy of the instrument
+# configuration (which would hold the matrix) is always cut short, so these are always the ones used.
+BEAM_MAP_DESCENT = 0x421
+BEAM_MAP_CLIMB = 0x432
+XFAVG_DESCENT = np.array([[1.3564, -0.5056, -0.5056], [0.0, -1.1831, 1.1831], [0.0, 0.5518, 0.5518]])
+XFAVG_CLIMB = np.array([[0.5056, -1.3564, 0.5056], [-1.1831, 0.0, 1.1831], [0.5518, 0.0, 0.5518]])
+# Before 2023 the AD2CP was mounted facing backwards: heading turned 180 degrees, pitch and roll negated
+BACKWARDS_MOUNT_BEFORE = 1672531200.0  # 2023-01-01T00:00:00Z
+# Files smaller than this hold no useful data (load_raw skips them)
+MIN_FILE_BYTES = 10000
+# The AD2CP's beams are optimized for a pitch of 17.4 degrees
+AD2CP_DESIGN_PITCH = 17.4
 
 
 @dataclass
@@ -352,3 +370,163 @@ def read_nortek(filename: pathlib.Path) -> list[NortekAverage]:
                     continue
             out.append(_decode_average(data, ii[ix], int(sz[ix[0]])))
     return out
+
+
+def rotate(
+    vel: npt.NDArray[np.float32],
+    heading: npt.NDArray[np.float64],
+    pitch: npt.NDArray[np.float64],
+    roll: npt.NDArray[np.float64],
+    xfavg: npt.NDArray[np.float64],
+) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.float32], npt.NDArray[np.float32]]:
+    """Rotates beam velocities to the glider frame, then to Earth, as ``Nortek_Rotate_LR.m``.
+
+    In single precision, as MATLAB computes it: the velocities are single, so each transformation matrix is
+    rounded to single and multiplied in single.
+
+    Args:
+        vel: Beam velocities, cells x ensembles x beams (3).
+        heading: Heading of each ensemble, degrees.
+        pitch: Pitch of each ensemble, degrees.
+        roll: Roll of each ensemble, degrees.
+        xfavg: The 3x3 beam to glider (x forward, y port, z up) transformation.
+
+    Returns:
+        The glider-frame (XYZ) and Earth-frame (ENU) velocities, cells x ensembles x 3, and each ensemble's tilt
+        factor (the z component of the rotated vertical: cos(pitch) cos(roll)).
+    """
+    f32 = np.float32
+    vel_xyz = np.einsum("ij,cnj->cni", xfavg.astype(f32), vel.astype(f32))
+    xyz2enu = np.empty((vel.shape[1], 3, 3))
+    for nn in range(vel.shape[1]):
+        H, P = ADCPRealtime._heading_tilt_matrices(
+            np.pi * (heading[nn] - 90.0) / 180.0, np.pi * pitch[nn] / 180.0, np.pi * roll[nn] / 180.0
+        )
+        xyz2enu[nn] = H @ P
+    vel_enu = np.einsum("nij,cnj->cni", xyz2enu.astype(f32), vel_xyz)
+    tilt = (np.cos(np.pi * pitch / 180.0) * np.cos(np.pi * roll / 180.0)).astype(f32)
+    return vel_xyz, vel_enu, tilt
+
+
+def _glider_angles(
+    avg: NortekAverage, glider: ADCPFiles.SGData, param: ADCPConfig.Params
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """The heading, pitch and roll for each ensemble, as ``ad2cp_matlab_load_raw.m`` sets them.
+
+    With ``use_glider_compass`` (the default), the glider's own, interpolated onto the ensembles; otherwise the
+    AD2CP's, with the magnetic variation added. Before 2023 the instrument faced backwards. The mission-long
+    corrections are added last.
+
+    Args:
+        avg: The ensembles.
+        glider: The glider's data (engineering heading, pitch and roll, magnetic variation).
+        param: Processing parameters.
+
+    Returns:
+        Heading, pitch and roll, degrees.
+    """
+    backwards = avg.time.size > 0 and np.min(avg.time) < BACKWARDS_MOUNT_BEFORE
+    sign = -1.0 if backwards else 1.0
+    if param.use_glider_compass:
+        turn = 180.0 if backwards else 0.0
+        heading = ADCPUtils.course_interp(glider.time, glider.eng_head + glider.magnetic_variation + turn, avg.time)
+        # MATLAB's interp1: NaN outside the glider's data
+        pitch = np.interp(avg.time, glider.time, sign * glider.eng_pitchAng, left=np.nan, right=np.nan)
+        roll = np.interp(avg.time, glider.time, sign * glider.eng_rollAng, left=np.nan, right=np.nan)
+    else:
+        heading = avg.Heading.astype(np.float64) + glider.magnetic_variation
+        pitch = avg.Pitch.astype(np.float64)
+        roll = avg.Roll.astype(np.float64)
+        if backwards:
+            # MATLAB tests a field it has removed (Mtime) here and fails; this is what it means to do
+            heading = ADCPUtils.course_interp(avg.time, heading + 180.0, avg.time)
+            pitch = -pitch
+            roll = -roll
+    return heading + param.dheading, pitch + param.dpitch, roll + param.droll
+
+
+def load_raw(
+    files: list[pathlib.Path], param: ADCPConfig.Params, glider: ADCPFiles.SGData
+) -> ADCPFiles.ADCPRealtimeData | None:
+    """Loads a dive's raw AD2CP files into Earth-frame velocities, as ``ad2cp_matlab_load_raw.m``.
+
+    Each file's ensembles are rotated with the glider's heading, pitch and roll, using the descent or climb beam
+    transformation by each ensemble's beam map (others - a firmware fault gave some 0x321 - are left NaN), and
+    those within ``param.time_limits`` are kept. Depth is from the AD2CP's pressure (``CleanADCP`` replaces it
+    with the glider's, by default).
+
+    Args:
+        files: The dive's ``ad2cp.dao`` files (``dive_files``).
+        param: Processing parameters (``time_limits`` set).
+        glider: The glider's data for the dive.
+
+    Returns:
+        The data, laid out as the realtime data (cells x ensembles) for ``ADCP.CleanADCP``; None when no file has
+        any ensembles.
+    """
+    parts: dict[str, list[npt.NDArray]] = {
+        name: []
+        for name in ("U", "V", "W", "Z", "Z0", "time", "TiltFactor", "C", "A", "Ux", "Uy", "Uz", "heading",
+                     "pitch", "roll", "Svel", "pressure")
+    }
+    last: NortekAverage | None = None
+    for filename in files:
+        if filename.stat().st_size < MIN_FILE_BYTES:
+            continue
+        for avg in read_nortek(filename):
+            heading, pitch, roll = _glider_angles(avg, glider, param)
+            n_cells, n_ens = avg.Vel.shape[:2]
+            vel_xyz = np.full((n_cells, n_ens, 3), np.nan, dtype=np.float32)
+            vel_enu = np.full((n_cells, n_ens, 3), np.nan, dtype=np.float32)
+            tilt = np.full(n_ens, np.nan, dtype=np.float32)
+            for beam_map, xfavg in ((BEAM_MAP_DESCENT, XFAVG_DESCENT), (BEAM_MAP_CLIMB, XFAVG_CLIMB)):
+                mapped = avg.Beam_map == beam_map
+                if not mapped.any():
+                    continue
+                xyz, enu, tf = rotate(avg.Vel[:, mapped, :], heading[mapped], pitch[mapped], roll[mapped], xfavg)
+                vel_xyz[:, mapped, :] = xyz
+                vel_enu[:, mapped, :] = enu
+                tilt[mapped] = tf
+            ia = (avg.time >= param.time_limits[0]) & (avg.time <= param.time_limits[1])
+            # A quick depth from the pressure; single, as in MATLAB (each step worked in double, then rounded)
+            z0 = _scaled(_scaled(_scaled(avg.Pressure, 1e4), 1 / 1030), 1 / 9.8)
+            zup = np.float32(1.0 if avg.zUP else -1.0)
+            z = z0[np.newaxis, :] - (avg.Range[:, np.newaxis] * zup) * tilt[np.newaxis, :]
+            parts["U"].append(vel_enu[:, ia, 0])
+            parts["V"].append(vel_enu[:, ia, 1])
+            parts["W"].append(vel_enu[:, ia, 2])
+            # MATLAB averages the correlation and amplitude over the beams for every ensemble, not just those
+            # within the time limits (see ADCP.CleanADCP's correlation mask)
+            parts["C"].append(np.mean(avg.Cor.astype(np.float64), axis=2))
+            parts["A"].append(np.mean(avg.Amp.astype(np.float64), axis=2))
+            parts["Ux"].append(vel_xyz[:, ia, 0])
+            parts["Uy"].append(vel_xyz[:, ia, 1])
+            parts["Uz"].append(vel_xyz[:, ia, 2])
+            parts["Z"].append(z[:, ia])
+            parts["Z0"].append(z0[ia])
+            parts["time"].append(avg.time[ia])
+            parts["TiltFactor"].append(tilt[ia])
+            parts["heading"].append(heading[ia])
+            parts["pitch"].append(pitch[ia])
+            parts["roll"].append(roll[ia])
+            parts["Svel"].append(avg.Svel.astype(np.float64)[ia])
+            parts["pressure"].append(avg.Pressure.astype(np.float64)[ia])
+            last = avg
+    if last is None:
+        return None
+
+    adcp = ADCPFiles.ADCPRealtimeData()
+    for name, pieces in parts.items():
+        adcp[name] = np.concatenate(pieces, axis=pieces[0].ndim - 1).astype(np.float64)
+    adcp.coordinateSystem = 1  # the velocities are rotated here: U/V/W Earth, Ux/Uy/Uz glider frame
+    adcp.Range = last.Range.astype(np.float64)
+    adcp.cellSize = float(last.CellSize)
+    adcp.blanking = float(last.BlankingDistance)
+    adcp.TiltFactor_ad2cp = np.cos(np.pi * (adcp.pitch - np.sign(adcp.pitch) * AD2CP_DESIGN_PITCH) / 180.0) * np.cos(
+        np.pi * adcp.roll / 180.0
+    )
+    # Negative when looking down (by definition)
+    if not param.up_looking:
+        adcp.TiltFactor = -adcp.TiltFactor
+        adcp.TiltFactor_ad2cp = -adcp.TiltFactor_ad2cp
+    return adcp

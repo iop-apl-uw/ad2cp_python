@@ -231,3 +231,24 @@ def test_compare_nortek_reports_files_parts_and_fields():
     assert mismatches["N_3_1"] == "not read by Python"
     assert mismatches["N_1_1.Average.AHRSGyro"] == "no Python counterpart"
     assert mismatches["N_1_1.Average.Pitch"] == "values"
+
+
+
+def test_raw_stage_without_python_data_is_reported_not_raised():
+    empty = types.SimpleNamespace(raw_load=None, raw_clean=None)
+    for stage in ("raw_load", "raw_clean"):
+        (mismatch,) = CompareToMat.compare_stage({}, empty, stage)  # ty: ignore[invalid-argument-type]
+        assert mismatch.reason == "MATLAB has raw data; Python found none"
+        with pytest.raises(ValueError, match=f"no Python {stage}"):
+            CompareToMat._raw(empty, stage)  # ty: ignore[invalid-argument-type]
+
+
+def test_run_raw_failed_clean_raises(monkeypatch: pytest.MonkeyPatch):
+    label = "sg265_Shilshole_Jul24_d0005"
+    ref = CompareToMat.read_reference(label, "realtime_files")
+    param, weights = CompareToMat.settings_from_reference(ref)
+    result = CompareToMat.run_realtime(CompareToMat.dive_netcdf(ref), param, weights)
+    monkeypatch.setattr(CompareToMat.ADCP, "CleanADCP", lambda *a: None)
+    with pytest.raises(RuntimeError, match="Cleaning failed for the raw data"):
+        CompareToMat.run_raw(result, CompareToMat.TESTDATA_DIR / "downward", 5, CompareToMat.TESTDATA_DIR, param)
+    assert result.raw_load is not None and result.raw_clean is None
