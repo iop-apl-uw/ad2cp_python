@@ -70,6 +70,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SGADCP.py`'s `-adcp-realtime.nc`: the east and north velocities were swapped - u (east) was written to the
+  `*_vocn`/`*_vttw_*` (north) variables and v (north) to the `*_uocn`/`*_uttw_*` (east) ones, for the ocean,
+  glider and model velocities - since the standalone output's first version. The basestation's output
+  (`BaseADCP.py`) was right. Files made by SGADCP before this fix have u and v the other way round; so do
+  SGADCPPlot's plots of them. And `--include_glider_vars` wrote the glider's time into every glider variable
+  (depth, temperature, salinity, latitude, longitude).
 - `ADCPUtils.interp_nm` (the down/up-cast time pairing in the inverse) now matches MATLAB's: tied depths keep
   their order in a descending sort (they were swapped - sg528 EKAMSAT_Apr24 dive 197's up cast was up to 26 s
   off), the sort covers only the finite points (it ran over all of x, misaligning rows when depths had NaNs),
