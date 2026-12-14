@@ -240,3 +240,21 @@ def test_load_global_meta_unreadable_package_default_logged(
     monkeypatch.setattr(ADCPConfig.yaml, "safe_load", _raise)
     assert ADCPConfig.LoadGlobalMeta(None) == {}
     assert "Could not process" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", [0, 1, 2])
+def test_next_dive_gps_accepts_its_three_settings(tmp_path: pathlib.Path, value: int):
+    cfg = tmp_path / "cfg.yml"
+    cfg.write_text(f"params:\n  next_dive_gps: {value}\n")
+    params, _ = ADCPConfig.ProcessConfigFile(cfg)
+    assert params is not None and params.next_dive_gps == value
+
+
+def test_next_dive_gps_rejects_other_values(tmp_path: pathlib.Path):
+    cfg = tmp_path / "cfg.yml"
+    cfg.write_text("params:\n  next_dive_gps: 3\n")
+    assert ADCPConfig.ProcessConfigFile(cfg) == (None, None)
+
+
+def test_next_dive_gps_defaults_to_redoing_the_previous_dive():
+    assert ADCPConfig.Params().next_dive_gps == 2

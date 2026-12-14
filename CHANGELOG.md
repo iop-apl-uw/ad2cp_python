@@ -38,6 +38,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `next_dive_gps` (adcp config `params:`): whether a dive's GPS window is closed by the next dive's GPS2 (its last
+  fix before diving), which adds the surface drift after the dive. 0 - not used (as ad2cp_matlab 2024d onward,
+  which Luc confirms is a bug); 1 - used when the next dive's netCDF file exists (the behaviour until now);
+  2 (the default) - as 1, and BaseADCP also redoes dive N-1 when it processes dive N. In real time dive N's
+  file doesn't exist yet when dive N-1 is processed, so with 1 the live results lack the fix and only a
+  reprocessing adds it; 2 makes each dive's results complete one dive later. BaseADCP reports the redone
+  dive N-1 back in `nc_files_created`; a basestation that reads it back (basestation3 after 3.0.9) then
+  remakes that dive's per-dive plots, database rows, parquet files and `.nc.gz` too. With an older
+  basestation only the mission ADCP file and its plots pick it up. Copies already sent aren't resent.
+  Written to the output as `ad2cp_param_next_dive_gps`.
 - `CompareToMat.py` and `tools/matlab/make_reference.m` (`make matlab-ref`): golden `.mat` files from
   ad2cp_matlab for seven fixture dives (`testdata/matlab_ref`), and tests comparing the Python processing
   with them stage by stage. MATLAB is needed only to regenerate the golden files; `make matlab-ref ONLY=...`
@@ -77,6 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The next dive's netCDF file, opened for its GPS fix, is closed again (it was left open).
 - `SGADCP.py`'s `-adcp-realtime.nc`: the east and north velocities were swapped - u (east) was written to the
   `*_vocn`/`*_vttw_*` (north) variables and v (north) to the `*_uocn`/`*_uttw_*` (east) ones, for the ocean,
   glider and model velocities - since the standalone output's first version. The basestation's output

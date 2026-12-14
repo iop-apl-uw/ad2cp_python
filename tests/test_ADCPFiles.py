@@ -30,6 +30,7 @@
 import dataclasses
 import pathlib
 import warnings
+from typing import Literal
 
 import h5py
 import netCDF4
@@ -241,7 +242,8 @@ def test_sgdata_init_replaces_fillvalue_with_nan(tmp_path: pathlib.Path):
     np.testing.assert_array_equal(glider.salinity[[0, 2]], [1.0, 1.0])
 
 
-def test_sgdata_init_picks_up_next_dive_gps_fix(tmp_path: pathlib.Path):
+@pytest.mark.parametrize("next_dive_gps", [0, 1, 2])
+def test_sgdata_init_picks_up_next_dive_gps_fix(tmp_path: pathlib.Path, next_dive_gps: Literal[0, 1, 2]):
     ncf = tmp_path / "p0000007.nc"
     _make_glider_nc(ncf, dive=7)
     next_ncf = tmp_path / "p0000008.nc"
@@ -260,9 +262,13 @@ def test_sgdata_init_picks_up_next_dive_gps_fix(tmp_path: pathlib.Path):
     ds.set_auto_mask(False)
     glider = ADCPFiles.SGData()
     gps = ADCPFiles.GPSData()
-    glider.init(ds, ncf, ADCPConfig.Params(), gps)
+    glider.init(ds, ncf, ADCPConfig.Params(next_dive_gps=next_dive_gps), gps)
     ds.close()
 
+    if not next_dive_gps:
+        # The dive's own fixes only (as ad2cp_matlab 2024d - 2026-12)
+        assert gps.log_gps_time.size == 2
+        return
     # Original 2 gps fixes plus the next dive's second entry (index 1) appended
     assert gps.log_gps_time.size == 3
     assert gps.log_gps_time[-1] == 270.0
