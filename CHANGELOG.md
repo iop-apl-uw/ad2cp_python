@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with them stage by stage. MATLAB is needed only to regenerate the golden files; `make matlab-ref ONLY=...`
   regenerates just the named fixtures. The fixtures span 2021-2026, up- and down-looking, from several
   groups' missions; five also hold the raw SD-card `ad2cp.dao` files and raw-stage references.
+- `tools/matlab/sweep_reference.m`: runs ad2cp_matlab over many dives of a mission, writing the same stage files
+  as `make matlab-ref` to a scratch directory, for hand-run comparisons beyond the fixtures (one dive's run is
+  now `reference_dive.m`, shared with `make_reference.m`).
 - Docs workflow: publishes the site to GitHub Pages on every push to master.
 
 ### Fixed
