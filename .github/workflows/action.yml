@@ -169,6 +169,10 @@ jobs:
       run: make doclint
 
     - name: Test with pytest
-      # Parallel across the runner's cores (pytest-xdist), same as `make test` and basestation3
+      # Parallel across the runner's cores (pytest-xdist), same as `make test` and basestation3; one BLAS thread per
+      # worker, as `make test` (OpenBLAS thread pools oversubscribe the cores)
+      env:
+        OPENBLAS_NUM_THREADS: "1"
+        OMP_NUM_THREADS: "1"
       run: uv run pytest -rsx -n auto --dist worksteal --cov --cov-report term-missing tests/
 

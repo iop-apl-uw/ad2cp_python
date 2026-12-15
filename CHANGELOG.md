@@ -25,8 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Vertical inverse: ocean W is pulled toward the glider's dp/dt (`glider.W0`, now computed) minus the
     flight model's vertical speed (MATLAB's `W_VERT_VEL` 0.5 constraint), and its smoothness rows take
     GitHub MATLAB's weights. Vertical velocities change by up to a few cm/s.
-  - Both inverse solves run lsqr to convergence (tolerance 1e-15), reaching MATLAB's direct-solve answer;
-    the default (1e-8) left errors up to ~1e-4 m/s. A warning is logged if lsqr stops early.
+  - Both inverse solves are direct, as MATLAB's `A\B`: a sparse LU of the least-squares augmented system
+    (`ADCP._solve_direct`). lsqr (run to tolerance 1e-15) is only the fallback for a rank-deficient matrix,
+    with a warning; its default tolerance (1e-8) had left errors up to ~1e-4 m/s.
 - Test coverage of the standalone modules is 100% and enforced (`fail_under`).
 - Documentation site built with Zensical instead of MkDocs/Material, as in basestation3:
   `mkdocs/gen_pages.py` writes the pages into `docs_build/` before the build (replacing the
@@ -51,8 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CompareToMat.py` and `tools/matlab/make_reference.m` (`make matlab-ref`): golden `.mat` files from
   ad2cp_matlab for seven fixture dives (`testdata/matlab_ref`), and tests comparing the Python processing
   with them stage by stage. MATLAB is needed only to regenerate the golden files; `make matlab-ref ONLY=...`
-  regenerates just the named fixtures. The inverse stage allows 1e-9 m/s for solver rounding (lsqr vs
-  MATLAB's direct solve); the other stages 1e-12. The fixtures span 2021-2026, up- and down-looking, from
+  regenerates just the named fixtures. The inverse stage allows 1e-9 m/s for solver rounding (two
+  different direct solves); the other stages 1e-12. The fixtures span 2021-2026, up- and down-looking, from
   several groups' missions; five also hold the raw SD-card `ad2cp.dao` files and raw-stage references.
 - `tools/matlab/sweep_reference.m`: runs ad2cp_matlab over many dives of a mission, writing the same stage files
   as `make matlab-ref` to a scratch directory, for hand-run comparisons beyond the fixtures (one dive's run is
@@ -105,7 +106,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   polyfit failed and the dive was lost.
 - The inverse's least-squares solve (lsqr) could stop at its iteration limit before converging (sg135
   NORSE_Sep21 and several SMODE2 dives: velocities off by up to 10 m/s, with an "lsqr stopped early" warning).
-  The limit is now 20x the unknowns; those dives match ad2cp_matlab.
+  Raising the limit to 20x the unknowns wasn't enough for the raw inverse, which has more unknowns (sg180 SMODE2
+  dives 66-81, condition ~2e5: the glider's through-water velocity off by up to 4 m/s after 39,000 iterations).
+  The inverse is now solved directly, as MATLAB does, and these dives match ad2cp_matlab; it's also faster (the
+  raw inverse of sg180 SMODE2 dive 66 in 0.3 s, from 10 s).
 - One NaN in a dive's `eng_head` made the flight-model velocity NaN for the rest of the dive: the heading
   interpolation's phase unwrap spread the NaN. `ADCPUtils.unwrap` skips NaNs as MATLAB's unwrap does.
 - A dive that cleaning leaves with fewer than three ADCP ensembles (e.g. corrupt realtime velocities, all over

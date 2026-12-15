@@ -200,7 +200,9 @@ def test_settings_from_reference_unknown_weight_raises():
 def test_main_reports_each_stage_and_fails_on_differences(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    # lsqr's default tolerance leaves the inverse ~1e-5 off MATLAB's direct solve - a real difference to report
+    # lsqr (the fallback) at its default tolerance leaves the inverse ~1e-5 off MATLAB's direct solve - a real
+    # difference to report
+    monkeypatch.setattr(CompareToMat.ADCP, "_solve_direct", lambda a, b: None)
     monkeypatch.setattr(CompareToMat.ADCP, "LSQR_TOL", 1e-8)
     fixture = CompareToMat.list_fixtures()[0]
     assert CompareToMat.main([fixture]) == 1

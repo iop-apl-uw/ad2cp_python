@@ -66,10 +66,10 @@ STAGES = REALTIME_STAGES + RAW_STAGES
 # Default tolerances: np.isclose(py, mat, rtol, atol) - pure arithmetic agrees to rounding
 RTOL = 1e-9
 ATOL = 1e-12
-# The inverse's results: Python solves iteratively (lsqr, to convergence), MATLAB directly (A\B). On the same
-# well-conditioned system (condition ~1e3-1e4) the two agree only to rounding - up to ~5e-11 m/s in the mission
-# sweep, on values near zero, where ATOL decides. 1e-9 m/s is far below any real difference seen (>= 1e-5) and the
-# ADCP's precision (~1e-3).
+# The inverse's results: both solve directly, but by different factorizations (Python a sparse LU of the augmented
+# system, MATLAB a sparse QR, A\B), so they agree only to rounding - in the raw sweep up to ~1e-9 m/s on systems of
+# condition ~2e5, on values near zero, where ATOL decides. 1e-9 m/s is far below any real difference seen (>= 1e-5)
+# and the ADCP's precision (~1e-3).
 INVERSE_ATOL = 1e-9
 
 

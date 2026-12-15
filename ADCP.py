@@ -303,17 +303,46 @@ def _dense_b_list(b_vars: list) -> list[np.ndarray]:
     return b_list
 
 
-# lsqr's stopping tolerances. MATLAB solves the inverse directly (A\B); lsqr's defaults (1e-8) stop it with errors
-# up to ~1e-4 m/s, while 1e-15 brings it to MATLAB's answer for a few more iterations (a few ms a dive).
+# MATLAB solves the inverse directly (A\B). _solve does too, through the augmented system (below); lsqr is the
+# fallback for a matrix the direct solve can't factor (rank-deficient, on degenerate dives). lsqr's stopping
+# tolerances: its defaults (1e-8) stop with errors up to ~1e-4 m/s, while 1e-15 brings it to the direct answer.
 LSQR_TOL = 1e-15
 LSQR_CONLIM = 1e12
 # lsqr's iteration limit, as a multiple of the unknowns. Its default (2x) stops short on some dives (sg135 NORSE_Sep21
-# dive 25: ~5x needed, the horizontal solution off by up to 10 m/s at 2x); 20x leaves room, and costs only when needed.
+# dive 25: ~5x needed, the horizontal solution off by up to 10 m/s at 2x).
 LSQR_ITER_LIM_FACTOR = 20
 
 
+def _solve_direct(A: sp.sparse.csr_array, B: np.ndarray) -> np.ndarray | None:
+    """Solves the least-squares problem ``A @ M = B`` exactly, by a sparse LU of the augmented system.
+
+    ``[[I, A], [A.T, 0]] @ [r; M] = [B; 0]`` holds exactly when ``r = B - A @ M`` and ``A.T @ r = 0`` - the
+    least-squares conditions. Its conditioning is A's, not A's squared as with the normal equations, and it stays
+    sparse.
+
+    Args:
+        A: The weighted constraint matrix (more rows than columns).
+        B: The weighted right-hand side.
+
+    Returns:
+        The solution ``M``, or None when the system is singular (A rank-deficient).
+    """
+    m, n = A.shape
+    K = sp.sparse.block_array([[sp.sparse.eye_array(m), A], [A.T, None]], format="csc")
+    rhs = np.concatenate([B, np.zeros(n, dtype=B.dtype)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", sp.sparse.linalg.MatrixRankWarning)  # singular: all NaN, checked below
+        x = sp.sparse.linalg.spsolve(K, rhs)
+    if not np.all(np.isfinite(x)):
+        return None
+    return x[m:]
+
+
 def _solve(A: sp.sparse.csr_array, B: np.ndarray, which: str) -> np.ndarray:
-    """Solves the least-squares problem ``A @ M = B`` to MATLAB's direct answer, with lsqr run to convergence.
+    """Solves the least-squares problem ``A @ M = B`` to MATLAB's direct answer.
+
+    The direct solve gives the answer exactly; on a rank-deficient A it can't, and lsqr (run to convergence) gives
+    the minimum-norm one instead.
 
     Args:
         A: The weighted constraint matrix.
@@ -323,6 +352,11 @@ def _solve(A: sp.sparse.csr_array, B: np.ndarray, which: str) -> np.ndarray:
     Returns:
         The solution ``M``.
     """
+    if A.shape[0] >= A.shape[1]:
+        M = _solve_direct(A, B)
+        if M is not None:
+            return M
+        log_warning(f"{which} inverse: the constraint matrix is rank-deficient - solving with lsqr")
     M, istop, itn = sp.sparse.linalg.lsqr(
         A, B, atol=LSQR_TOL, btol=LSQR_TOL, conlim=LSQR_CONLIM, iter_lim=LSQR_ITER_LIM_FACTOR * A.shape[1]
     )[:3]

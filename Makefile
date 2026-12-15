@@ -19,9 +19,12 @@ typecheck:
 # Tests run in parallel across all cores (pytest-xdist), as in basestation3. --dist worksteal lets
 # idle workers take queued tests from busy ones. Tests must write only under tmp_path for this to be safe.
 PYTEST_PARALLEL = -n auto --dist worksteal
+# One BLAS thread per worker: the inverse's sparse solve calls BLAS, and on Linux (OpenBLAS) a thread pool per
+# worker oversubscribes the cores - make act stalled for 20 minutes. Serial runs keep the default.
+PYTEST_BLAS = OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 
 test:
-	uv run pytest -rsx $(PYTEST_PARALLEL) --cov --cov-report term-missing tests/
+	$(PYTEST_BLAS) uv run pytest -rsx $(PYTEST_PARALLEL) --cov --cov-report term-missing tests/
 
 # Serial run - for debugging ordering/state issues, or comparing with parallel
 test-serial:
@@ -31,7 +34,7 @@ testpdb:
 	uv run pytest --pdb -rsx tests/
 
 testhtml:
-	uv run pytest -rsx $(PYTEST_PARALLEL) --cov --cov-report html tests/
+	$(PYTEST_BLAS) uv run pytest -rsx $(PYTEST_PARALLEL) --cov --cov-report html tests/
 
 # MATLAB reference outputs for tests/test_matlab_reference.py: runs ad2cp_matlab (a checkout of
 # iop-apl-uw/ad2cp_matlab) on the fixture dives through tools/matlab/make_reference.m and writes

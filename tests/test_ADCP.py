@@ -291,26 +291,56 @@ def test_solve_matches_a_direct_least_squares_solve():
     np.testing.assert_allclose(m, np.linalg.lstsq(a, b, rcond=None)[0], rtol=1e-12, atol=1e-14)
 
 
-def test_solve_converges_beyond_lsqrs_default_iteration_limit():
-    # lsqr's default limit (2 x unknowns) stopped short on real dives (sg135 NORSE_Sep21 dive 25, off by up to
-    # 10 m/s). A system with condition number 1e4 that needs more: the default fails, _solve doesn't.
+def _conditioned(n: int, log_cond: float) -> tuple[np.ndarray, np.ndarray]:
+    """A 2n x n matrix with condition number 10**log_cond, and a right-hand side."""
     rng = np.random.default_rng(0)
-    n = 60
     u, _ = np.linalg.qr(rng.standard_normal((2 * n, n)))
     v, _ = np.linalg.qr(rng.standard_normal((n, n)))
-    a = u @ np.diag(np.logspace(0, -4, n)) @ v.T
-    b = rng.standard_normal(2 * n)
+    return u @ np.diag(np.logspace(0, -log_cond, n)) @ v.T, rng.standard_normal(2 * n)
+
+
+def test_solve_is_exact_where_lsqr_does_not_converge():
+    # sg180 SMODE2 dives 66-81 (raw inverse, condition ~2e5): lsqr stopped at 20 x unknowns with the horizontal
+    # solution off by up to 1.1 m/s; MATLAB's A\B and the direct solve agree. Here condition 1e5: lsqr misses by
+    # hundreds, the direct solve matches lstsq.
+    a, b = _conditioned(60, 5)
     expected = np.linalg.lstsq(a, b, rcond=None)[0]
     tol = {"atol": ADCP.LSQR_TOL, "btol": ADCP.LSQR_TOL, "conlim": ADCP.LSQR_CONLIM}
-    assert sp.sparse.linalg.lsqr(sp.sparse.csr_array(a), b, **tol)[1] == 7  # the default stops at its limit
+    x, istop = sp.sparse.linalg.lsqr(sp.sparse.csr_array(a), b, iter_lim=ADCP.LSQR_ITER_LIM_FACTOR * 60, **tol)[:2]
+    assert istop == 7
+    assert np.abs(x - expected).max() > 1.0
     m = ADCP._solve(sp.sparse.csr_array(a), b, "Test")
-    np.testing.assert_allclose(m, expected, rtol=1e-9, atol=1e-9)
+    np.testing.assert_allclose(m, expected, rtol=1e-9, atol=1e-9 * np.abs(expected).max())
+
+
+def test_solve_handles_a_complex_right_hand_side():
+    a, b = _conditioned(20, 3)
+    bc = b + 1j * b[::-1]
+    m = ADCP._solve(sp.sparse.csr_array(a), bc, "Test")
+    np.testing.assert_allclose(m, np.linalg.lstsq(a.astype(complex), bc, rcond=None)[0], rtol=1e-10, atol=1e-12)
+
+
+def test_solve_falls_back_to_lsqr_on_a_rank_deficient_matrix(monkeypatch: pytest.MonkeyPatch):
+    warnings: list[str] = []
+    monkeypatch.setattr(ADCP, "log_warning", lambda msg, *args, **kwargs: warnings.append(msg))
+    a = np.array([[1.0, 1.0], [1.0, 1.0], [1.0, 1.0]])  # rank 1: no unique solution
+    b = np.array([1.0, 2.0, 3.0])
+    m = ADCP._solve(sp.sparse.csr_array(a), b, "Test")
+    np.testing.assert_allclose(m, np.linalg.lstsq(a, b, rcond=None)[0])  # lsqr's minimum-norm answer
+    assert warnings == ["Test inverse: the constraint matrix is rank-deficient - solving with lsqr"]
+
+
+def test_solve_uses_lsqr_when_there_are_fewer_rows_than_unknowns():
+    a = np.array([[1.0, 2.0, 3.0]])
+    m = ADCP._solve(sp.sparse.csr_array(a), np.array([6.0]), "Test")
+    np.testing.assert_allclose(m, np.linalg.lstsq(a, [6.0], rcond=None)[0])
 
 
 def test_solve_warns_when_lsqr_stops_early(monkeypatch: pytest.MonkeyPatch):
     warnings: list[str] = []
     monkeypatch.setattr(ADCP, "log_warning", lambda msg, *args, **kwargs: warnings.append(msg))
+    monkeypatch.setattr(ADCP, "_solve_direct", lambda a, b: None)  # take the lsqr path
     monkeypatch.setattr(ADCP, "LSQR_CONLIM", 1.0)  # any real matrix exceeds it: istop 3
     ADCP._solve(sp.sparse.csr_array(np.diag([1.0, 1e-3])), np.array([1.0, 1.0]), "Test")
-    assert len(warnings) == 1
-    assert "Test inverse: lsqr stopped early (istop 3" in warnings[0]
+    assert len(warnings) == 2
+    assert "Test inverse: lsqr stopped early (istop 3" in warnings[1]
