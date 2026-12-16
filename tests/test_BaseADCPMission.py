@@ -146,3 +146,26 @@ def test_latest_settings_without_any_or_with_bad_ones():
     BaseADCPMission = pytest.importorskip("BaseADCPMission", reason="Not installed under basestation3")
     assert BaseADCPMission.latest_settings({}) == (None, None)
     assert BaseADCPMission.latest_settings({1: {"dz": "not a number"}}) == (None, None)
+
+
+def test_dive_cut_off_at_its_deepest_point_is_kept(tmp_path: pathlib.Path):
+    """A dive whose data ends at its deepest point (a one-point up cast) keeps its down and up columns.
+
+    BaseADCPMission skipped such dives (from before ADCPUtils.bindata handled a single point); SGADCP keeps them.
+    """
+    BaseADCPMission = pytest.importorskip("BaseADCPMission", reason="Not installed under basestation3")
+    mission_dir = tmp_path / "mission_dir"
+    shutil.copytree("testdata/sg171_EKAMSAT_Apr24_with_adcp", mission_dir)
+    ncf = mission_dir / "p1710105.nc"
+    with xr.open_dataset(ncf, decode_times=False, mask_and_scale=False) as ds:
+        imax = int(np.nanargmax(ds["ctd_depth"].values))
+        cut = ds.isel(ctd_data_point=slice(0, imax + 1)).load()
+    cut.to_netcdf(ncf)
+
+    assert BaseADCPMission.main(["--mission_dir", str(mission_dir)]) == 0
+
+    with xr.open_dataset(mission_dir / "sg171_EKAMSAT_2024_adcp_profile_timeseries.nc") as dsi:
+        (columns,) = np.nonzero(dsi["ad2cp_inv_profile_dive"].values == 105)
+        assert columns.size == 2
+        finite = np.isfinite(dsi["ad2cp_profile_temperature"].values[:, columns]).sum(axis=0)
+        assert finite[0] > 1 and finite[1] == 1

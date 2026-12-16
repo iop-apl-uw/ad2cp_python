@@ -371,10 +371,9 @@ def main(
             log_error(f"Problems with loading {ncf_name}", "exc")
             continue
 
+        # The down cast runs to the deepest point, the up cast from it - each has at least that point, so a dive cut
+        # short (no up cast) keeps both its columns, as SGADCP's mission files do
         imax = np.argmax(glider_ctd_depth)
-        # For now, only handle full down and up profiles
-        if glider_longitude[: imax + 1].size <= 1 or glider_longitude[imax:].size <= 1:
-            continue
 
         if not copy_ncattrs:
             for attr in global_nc_attrs:

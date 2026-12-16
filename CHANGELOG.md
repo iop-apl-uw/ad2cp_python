@@ -142,6 +142,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- BaseADCPMission keeps a dive whose data ends at its deepest point (no up cast) in the mission file, as SGADCP
+  does; it dropped it. The check dated from before `ADCPUtils.bindata` handled a single point.
 - Raw processing: the beam-to-glider and glider-to-Earth rotations gave a slightly different last bit on
   x86_64 than on arm64 (numpy's `einsum` sums differently by CPU), so the raw stages matched ad2cp_matlab only
   on arm64 - GitHub CI failed. They now sum the way MATLAB does, as fused multiply-adds in order, emulated
