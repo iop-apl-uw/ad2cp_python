@@ -5,10 +5,21 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - name: Create the Mattermost Message
-      run: |
-        commits="- ${{ join(github.event.commits.*.message, '\\n- ') }}"
-        echo "{\"text\":\" **${{ github.event.repository.name }}**  \\n _${{ github.event.pusher.name }}_   \\n $commits \"}" > mattermost.json
-    - uses: mattermost/action-mattermost-notify@1.1.0
-      env:
-        MATTERMOST_WEBHOOK_URL: ${{ secrets.MATTERMOST_WEBHOOK_URL }}
+      # Built with jq from the event file: commit messages never pass through the shell, and quotes, backslashes and
+      # newlines in them are escaped
+      - name: Create the Mattermost message
+        run: |
+          jq '{
+            text: (
+              " **\(.repository.name)**  \n _\(.pusher.name)_   \n" +
+              ((.commits // []) | map("- " + .message) | join("\n"))
+            )
+          }' "$GITHUB_EVENT_PATH" > mattermost.json
+
+      # curl rather than mattermost/action-mattermost-notify: the action built a Docker image from Docker Hub on
+      # every push, and failed whenever Docker Hub limited the pull
+      - name: Send the Mattermost message
+        env:
+          MATTERMOST_WEBHOOK_URL: ${{ secrets.MATTERMOST_WEBHOOK_URL }}
+        run: |
+          curl --fail-with-body -sS -H 'Content-Type: application/json' --data @mattermost.json "$MATTERMOST_WEBHOOK_URL"
