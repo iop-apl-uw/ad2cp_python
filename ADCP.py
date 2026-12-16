@@ -256,6 +256,14 @@ def CleanADCP(
         elif len(var_s) > 1 and var_s[1] == nens:
             adcp[var_n] = adcp[var_n][:, ine]
 
+    # % Apply the same filters to Ux and Uy (glider coordinate)
+    # adcp.Ux( isnan(adcp.U)) = NaN;
+    # adcp.Uy( isnan(adcp.U)) = NaN;
+    # (ad2cp_matlab 2026b - Uz is left as it is)
+    for var_n in ["Ux", "Uy"]:
+        if np.shape(adcp[var_n]) == np.shape(adcp.U):
+            adcp[var_n][np.isnan(adcp.U)] = np.nan
+
     return adcp
 
 
@@ -371,6 +379,133 @@ def _solve(A: sp.sparse.csr_array, B: np.ndarray, which: str) -> np.ndarray:
 
 
 # Matches ad2cp_inverse6 from matlab code
+# ad2cp_matlab 2026b: bins for the shear fit (MATLAB's index = 2:8) and the near-glider means (bins_to_average = 2:3)
+SHEAR_FIT_BINS = slice(1, 8)
+NEAR_GLIDER_PROFILE_BINS = slice(1, 3)
+# A shear fit needs more than this many finite bins
+SHEAR_FIT_MIN_BINS = 3
+
+
+def _shear_slope(z: np.ndarray, v: np.ndarray) -> float:
+    """The slope of a straight-line fit of v against z (MATLAB's polyfit(z, v, 1)'s first term).
+
+    Args:
+        z: Depths.
+        v: Values at those depths, all finite.
+
+    Returns:
+        dv/dz.
+    """
+    return float(np.polyfit(z, v, 1)[0])
+
+
+def _glider_frame_fields(D: ADCPFiles.ADCPInverseResults, adcp: ADCPFiles.ADCPRealtimeData, idx: np.ndarray) -> None:
+    """Fills the inverse's per-ensemble heading, pitch, amplitude, glider-direction velocity and shear (2026b).
+
+    As ``ad2cp_matlab_inverse.m``: the measured horizontal velocity is turned into the glider's direction
+    (``(U+iV)*exp(-i*theta)``, theta = 90 - heading), and each ensemble's shear is the slope of a straight line
+    fitted against depth over bins 2-8 when more than three are finite. MATLAB indexes bins 2-8 outright, so it
+    fails on data with fewer than 8 bins; this fits the bins there are.
+
+    Args:
+        D: The inverse's results, updated in place (time grid already set).
+        adcp: The cleaned ADCP data.
+        idx: Each ensemble's index on the time grid.
+    """
+    # D.heading = nan(1,length(D.time)); D.heading(:,in) =  adcp.heading;
+    # D.pitch = nan(1,length(D.time)); D.pitch(:,in) =  adcp.pitch;
+    nt = np.shape(D.time)[0]
+    nz = np.shape(adcp.Z)[0]
+    D.heading = np.full(nt, np.nan)
+    D.heading[idx] = adcp.heading
+    D.pitch = np.full(nt, np.nan)
+    D.pitch[idx] = adcp.pitch
+
+    # D.A = nan(size(adcp.Z,1),length(D.time));
+    # if isfield(adcp,'A')
+    #   D.A(:,in) = adcp.A;    % acoustic intensity
+    # end
+    D.A = np.full((nz, nt), np.nan)
+    if np.shape(adcp.A) == np.shape(adcp.Z):
+        D.A[:, idx] = adcp.A
+
+    # theta = (90 - adcp.heading)*pi/180;
+    # UU = (adcp.U + 1i*adcp.V).*(ones(size(adcp.U,1),1)*exp(-1i*theta));
+    theta = (90.0 - adcp.heading) * np.pi / 180.0
+    UU = (adcp.U + 1j * adcp.V) * np.exp(-1j * theta)[np.newaxis, :]
+    D.UH_x = np.full((nz, nt), np.nan)
+    D.UH_y = np.full((nz, nt), np.nan)
+    D.UH_x[:, idx] = UU.real
+    D.UH_y[:, idx] = UU.imag
+
+    # for k=1:size(UU,2)
+    #   index = 2:8;
+    #   ii = find(isfinite(real(UU(index,k))));
+    #   if length(ii)>3
+    #     P=polyfit(adcp.Z(index(ii),k), real(UU(index(ii),k)),1); D.SH_x(1,in(k))=P(1);
+    #     ... imag(UU) -> SH_y, adcp.W -> SH_z
+    D.SH_x = np.full(nt, np.nan)
+    D.SH_y = np.full(nt, np.nan)
+    D.SH_z = np.full(nt, np.nan)
+    rows = np.arange(nz)[SHEAR_FIT_BINS]
+    for k in range(np.shape(UU)[1]):
+        good = rows[np.isfinite(UU[rows, k].real)]
+        if good.size > SHEAR_FIT_MIN_BINS:
+            z = adcp.Z[good, k]
+            D.SH_x[idx[k]] = _shear_slope(z, UU[good, k].real)
+            D.SH_y[idx[k]] = _shear_slope(z, UU[good, k].imag)
+            D.SH_z[idx[k]] = _shear_slope(z, adcp.W[good, k])
+
+
+def _glider_frame_profiles(
+    profile: ADCPFiles.ADCPProfile,
+    D: ADCPFiles.ADCPInverseResults,
+    idn: np.ndarray,
+    iup: np.ndarray,
+    gz: np.ndarray,
+    itmp: np.ndarray,
+) -> None:
+    """Bins 2026b's per-ensemble fields into the down and up profiles, as ``ad2cp_matlab_inverse.m``.
+
+    Amplitude on every measurement's depth; the near-glider velocities and W from the mean of bins 2-3 on their
+    mean depth; pitch and shear on the glider's depth; and the mean heading of each cast, averaged as unit vectors.
+
+    Args:
+        profile: The profiles, updated in place.
+        D: The inverse's results.
+        idn: Time-grid indices of the dive.
+        iup: Time-grid indices of the climb.
+        gz: The profile depths being filled (the ocean grid within the profile's).
+        itmp: Their rows in the profile.
+    """
+    with warnings.catch_warnings():
+        # MATLAB's mean(..., 'omitnan') of nothing is NaN, quietly
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        # tmp_x = cos((90-D.heading)*pi/180); tmp_y = sin((90-D.heading)*pi/180);
+        # profile.mean_heading(1,1)=90-atan2(mean(tmp_y(idn),'omitnan'),mean(tmp_x(idn),'omitnan'))*180/pi;
+        tmp_x = np.cos((90.0 - D.heading) * np.pi / 180.0)
+        tmp_y = np.sin((90.0 - D.heading) * np.pi / 180.0)
+        for c, ii in enumerate((idn, iup)):
+            profile.mean_heading[c] = 90.0 - np.arctan2(np.nanmean(tmp_y[ii]), np.nanmean(tmp_x[ii])) * 180.0 / np.pi
+
+            # tmp_z = D.Z(:,idn); tmp_A = D.A(:,idn);
+            # profile.A(itmp,1)=bindata(tmp_z(:), tmp_A(:), gz(iiz));
+            profile.A[itmp, c] = ADCPUtils.bindata(D.Z[:, ii].flatten(order="F"), D.A[:, ii].flatten(order="F"), gz)[0]
+
+            # bins_to_average = 2:3;
+            # tmp_z = mean(D.Z(bins_to_average,idn),1,'omitnan');
+            # tmp_Ux = mean(D.UH_x(bins_to_average,idn),1,'omitnan'); ... UH_y, W
+            tmp_z = np.nanmean(D.Z[NEAR_GLIDER_PROFILE_BINS, ii], axis=0)
+            for var_n in ("UH_x", "UH_y", "W"):
+                profile[var_n][itmp, c] = ADCPUtils.bindata(
+                    tmp_z, np.nanmean(D[var_n][NEAR_GLIDER_PROFILE_BINS, ii], axis=0), gz
+                )[0]
+
+            # profile.pitch(itmp,1)=bindata(D.Z0(idn), D.pitch(idn), gz(iiz)); ... SH_x, SH_y, SH_z
+            for var_n in ("pitch", "SH_x", "SH_y", "SH_z"):
+                profile[var_n][itmp, c] = ADCPUtils.bindata(D.Z0[ii], D[var_n][ii], gz)[0]
+
+
 def Inverse(
     adcp: ADCPFiles.ADCPRealtimeData,
     gps: ADCPFiles.GPSData,
@@ -417,6 +552,10 @@ def Inverse(
     profile.Wocn = np.zeros((len(profile.z), 2)) * np.nan
     profile.Wttw_solution = np.zeros((len(profile.z), 2)) * np.nan
     profile.Wttw_model = np.zeros((len(profile.z), 2)) * np.nan
+    # ad2cp_matlab 2026b
+    for var_n in ("A", "SH_x", "SH_y", "SH_z", "UH_x", "UH_y", "W", "pitch"):
+        profile[var_n] = np.zeros((len(profile.z), 2)) * np.nan
+    profile.mean_heading = np.zeros(2) * np.nan
 
     # Make a new regular time grid, from the first to the last gps fixes, which
     # has the same time interval as most ADCP emsembles.
@@ -474,6 +613,7 @@ def Inverse(
     D.W[:, idx] = adcp.W
     D.Z = np.full((np.shape(adcp.Z)[0], np.shape(D.time)[0]), np.nan)
     D.Z[:, idx] = adcp.Z
+    _glider_frame_fields(D, adcp, idx)
 
     # D.Z0(in) = adcp.Z0;
     # ii = find(isfinite(D.Z0));
@@ -1301,6 +1441,7 @@ def Inverse(
     profile.Wttw_model[itmp, 1] = ADCPUtils.bindata(D.Z0[iup], D.Wttw_model[iup], gz[iiz])[0]
 
     profile.Wocn[itmp, :] = Wocn[iiz, :]
+    _glider_frame_profiles(profile, D, idn, iup, gz[iiz], itmp)
 
     # %% %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
     # variables_for_plots.gps_constraints = gps_constraints;
@@ -1314,3 +1455,95 @@ def Inverse(
     # variables_for_plots.Nz = Nz;
 
     return (D, profile, None, inverse_tmp)
+
+
+# Metres per degree of latitude, as ad2cp_matlab_processing.m's flat-earth track (dlat = 1/111320)
+M_PER_DEG_LAT = 111320.0
+
+
+def _centered_dt(t: np.ndarray) -> np.ndarray:
+    """Each sample's share of the time: half the steps either side, the full step at the ends.
+
+    ``dt = diff(t); dt = [dt(1) 0.5*(dt(1:end-1)+dt(2:end)) dt(end)];``
+
+    Args:
+        t: Times, in s.
+
+    Returns:
+        The intervals, in s, one per sample.
+    """
+    dt = np.diff(t)
+    return np.concatenate(([dt[0]], 0.5 * (dt[:-1] + dt[1:]), [dt[-1]]))
+
+
+def track_over_ground(
+    D: ADCPFiles.ADCPInverseResults, glider: ADCPFiles.SGData, gps: ADCPFiles.GPSData
+) -> ADCPFiles.TrackOverGround:
+    """The dive's track over ground, as ``ad2cp_matlab_processing.m`` (2026b) works it out after each inverse.
+
+    Velocities are summed over time (NaNs skipped, MATLAB's ``cumsum(..., 'omitnan')``) from the sample nearest
+    the last GPS fix before the dive: the flight model's on the CTD times, binned to the inverse's time grid, and
+    the inverse solution's on that grid. Positions come from the fix nearest it on a flat earth (111320 m per
+    degree, longitude scaled by the cosine of its latitude).
+
+    With the gsm's speeds there is no depth-averaged current (NaN), so every term of the total model track is
+    skipped and it comes out zero - as MATLAB's.
+
+    Args:
+        D: The inverse's results (its time grid and solution).
+        glider: The dive's glider data (CTD times, flight model, depth-averaged current, ``time0``).
+        gps: The dive's GPS fixes (``LL`` relative to the origin fix, ``XY``'s - see ``SGData.init``).
+
+    Returns:
+        The track.
+
+    Raises:
+        ValueError: ``gps.LL0`` isn't set (``SGData.init`` sets it).
+    """
+    if gps.LL0 is None:
+        raise ValueError("gps.LL0 is not set - the GPS data didn't come through SGData.init")
+    track = ADCPFiles.TrackOverGround()
+    gx = D.time
+
+    # Flight model, on the CTD times then binned to the inverse's grid
+    dt = _centered_dt(glider.ctd_time)
+    i0 = int(np.argmin(np.abs(glider.ctd_time - glider.time0)))
+    for name, vel in (
+        ("x_ttw_model", glider.UV1.real),
+        ("y_ttw_model", glider.UV1.imag),
+        ("x_total_model", glider.UV1.real + glider.depth_avg_curr_east),
+        ("y_total_model", glider.UV1.imag + glider.depth_avg_curr_north),
+    ):
+        cum = np.nancumsum(vel * dt)
+        track[name] = ADCPUtils.bindata(glider.ctd_time, cum - cum[i0], gx)[0]
+
+    # Solution, on the inverse's grid
+    dt = _centered_dt(gx)
+    i0 = int(np.argmin(np.abs(gx - glider.time0)))
+    uttw, vttw = D.UVttw_solution.real, D.UVttw_solution.imag
+    uocn, vocn = D.UVocn_solution.real, D.UVocn_solution.imag
+    # MATLAB's glider_vttw/glider_vocn are NaN where the east component is (ad2cp_matlab_inverse.m's last lines)
+    vttw = np.where(np.isnan(uttw), np.nan, vttw)
+    vocn = np.where(np.isnan(uocn), np.nan, vocn)
+    for name, vel in (
+        ("x_total_solution", uttw + uocn),
+        ("x_ttw_solution", uttw),
+        ("y_total_solution", vttw + vocn),
+        ("y_ttw_solution", vttw),
+    ):
+        cum = np.nancumsum(vel * dt)
+        track[name] = cum - cum[i0]
+
+    # [~,ii]=min(abs(glider.gps.time-glider.time0)); lat0 = imag(glider.gps.LL(ii,1)); lon0 = real(...)
+    # gps.LL holds positions relative to the origin fix (latlon2xy shifts it in place), so add that back
+    ll = gps.LL + gps.LL0
+    ii = int(np.argmin(np.abs(gps.log_gps_time - glider.time0)))
+    lat0 = ll[ii].imag
+    lon0 = ll[ii].real
+    dlat = 1.0 / M_PER_DEG_LAT
+    dlon = 1.0 / (M_PER_DEG_LAT * np.cos(lat0 * np.pi / 180.0))
+    track.latitude_model = lat0 + track.y_total_model * dlat
+    track.longitude_model = lon0 + track.x_total_model * dlon
+    track.latitude_solution = lat0 + track.y_total_solution * dlat
+    track.longitude_solution = lon0 + track.x_total_solution * dlon
+    return track

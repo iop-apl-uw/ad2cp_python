@@ -75,3 +75,9 @@ def test_extension(caplog: pytest.LogCaptureFixture, tmp_path: pathlib.Path):
     for v, t in var_dict.items():
         assert v in dsi.variables
         assert dsi.variables[v].dtype == t
+
+    # The fixture's dive files predate ad2cp_matlab 2026b: their dives are kept, with NaN for the new variables
+    assert "predate" in caplog.text
+    assert np.isnan(dsi["ad2cp_inv_profile_shear_x"].values).all()
+    assert dsi["ad2cp_inv_glider_latitude"].shape == dsi["ad2cp_inv_glider_time"].shape
+    assert "ad2cp_timeseries_ux" not in dsi.variables

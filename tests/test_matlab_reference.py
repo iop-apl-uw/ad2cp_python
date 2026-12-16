@@ -46,15 +46,16 @@ def _compare(fixture: str) -> dict[str, list[CompareToMat.Mismatch]]:
 
 
 def test_every_fixture_has_a_reference():
-    assert len(FIXTURES) == 7
+    assert len(FIXTURES) == 8
 
 
-# Every fixture has the realtime stages; the raw ones only those with raw files
+# Every fixture has the realtime stages and processing; the raw ones only those with raw files
 STAGE_CASES = [
     (fixture, stage)
     for fixture in FIXTURES
     for stage in CompareToMat.STAGES
-    if stage in CompareToMat.REALTIME_STAGES or (CompareToMat.REF_DIR / f"{fixture}_{stage}.mat").exists()
+    if stage in (*CompareToMat.REALTIME_STAGES, CompareToMat.PROCESSING_STAGE)
+    or (CompareToMat.REF_DIR / f"{fixture}_{stage}.mat").exists()
 ]
 
 
@@ -77,4 +78,3 @@ def test_stage_matches_matlab(fixture: str, stage: str, request: pytest.FixtureR
     assert stage in report, f"no {stage} reference for {fixture}"
     mismatches = report[stage]
     assert not mismatches, "\n".join(str(m) for m in mismatches)
-

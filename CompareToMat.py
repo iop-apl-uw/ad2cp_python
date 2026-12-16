@@ -61,7 +61,9 @@ REF_DIR = TESTDATA_DIR / "matlab_ref"
 # The stages, in processing order. The raw stages run only for fixtures with raw files (sc<dive>*/ad2cp.dao).
 REALTIME_STAGES = ("realtime_files", "realtime_clean", "realtime_inverse")
 RAW_STAGES = ("raw_nortek", "raw_load", "raw_clean", "raw_inverse")
-STAGES = REALTIME_STAGES + RAW_STAGES
+# What ad2cp_matlab_processing itself returns, after both inverses: the track over ground (2026b). Every fixture.
+PROCESSING_STAGE = "processing"
+STAGES = REALTIME_STAGES + RAW_STAGES + (PROCESSING_STAGE,)
 
 # Default tolerances: np.isclose(py, mat, rtol, atol) - pure arithmetic agrees to rounding
 RTOL = 1e-9
@@ -251,6 +253,10 @@ class PythonDive:
     raw_D: ADCPFiles.ADCPInverseResults | None = None
     raw_profile: ADCPFiles.ADCPProfile | None = None
     timeseries: ADCPRaw.NearGliderTimeseries | None = None
+    # The realtime near-glider time series and the tracks over ground (2026b; None without the inverse)
+    realtime_timeseries: ADCPRaw.NearGliderTimeseries | None = None
+    track: ADCPFiles.TrackOverGround | None = None
+    raw_track: ADCPFiles.TrackOverGround | None = None
 
 
 def run_raw(
@@ -291,6 +297,7 @@ def run_raw(
     result.raw_D, result.raw_profile, _, _ = ADCP.Inverse(adcp, result.gps, result.glider, weights, param, None)
     result.timeseries = ADCPRaw.near_glider_timeseries(result.raw_clean)
     ADCPRaw.add_speed_ttw(result.timeseries, result.raw_D)
+    result.raw_track = ADCP.track_over_ground(result.raw_D, result.glider, result.gps)
 
 
 def run_realtime(ncf_name: pathlib.Path, param: ADCPConfig.Params, weights: ADCPConfig.Weights) -> PythonDive:
@@ -323,8 +330,19 @@ def run_realtime(ncf_name: pathlib.Path, param: ADCPConfig.Params, weights: ADCP
     clean = copy.deepcopy(adcp)
     if not ADCP.enough_for_inverse(adcp):
         return PythonDive(glider=glider, gps=gps, files=files, clean=clean, D=None, profile=None)
+    timeseries = ADCPRaw.near_glider_timeseries(clean)
     D, profile, _, _ = ADCP.Inverse(adcp, gps, glider, weights, param, None)
-    return PythonDive(glider=glider, gps=gps, files=files, clean=clean, D=D, profile=profile)
+    ADCPRaw.add_speed_ttw(timeseries, D)
+    return PythonDive(
+        glider=glider,
+        gps=gps,
+        files=files,
+        clean=clean,
+        D=D,
+        profile=profile,
+        realtime_timeseries=timeseries,
+        track=ADCP.track_over_ground(D, glider, gps),
+    )
 
 
 # A comparison: the MATLAB variable (dotted path in the stage's reference file), the Python value, and the
@@ -362,7 +380,18 @@ _D_VARS = (
     "UVerr",
     "Wttw_solution",
     "Wocn_solution",
+    # 2026b
+    "heading",
+    "pitch",
+    "A",
+    "UH_x",
+    "UH_y",
+    "SH_x",
+    "SH_y",
+    "SH_z",
 )
+# The profiles' 2026b fields (ad2cp_inv.profile_<name>; mean_heading has no profile_ prefix)
+_PROFILE_2026B = ("A", "SH_x", "SH_y", "SH_z", "UH_x", "UH_y", "W", "pitch")
 
 
 def _raw(r: PythonDive, stage: str) -> ADCPFiles.ADCPRealtimeData:
@@ -411,21 +440,23 @@ def _inverse(r: PythonDive, raw: bool = False) -> tuple[ADCPFiles.ADCPInverseRes
     return D, profile
 
 
-def _timeseries(r: PythonDive) -> ADCPRaw.NearGliderTimeseries:
-    """The near-glider time series, for the raw_inverse accessors.
+def _timeseries(r: PythonDive, raw: bool) -> ADCPRaw.NearGliderTimeseries:
+    """The near-glider time series, for the inverse stages' accessors.
 
     Args:
         r: The Python processing's state.
+        raw: The raw data's, not the realtime data's.
 
     Returns:
         The time series.
 
     Raises:
-        ValueError: The raw inverse wasn't run.
+        ValueError: That inverse wasn't run.
     """
-    if r.timeseries is None:
+    ts = r.timeseries if raw else r.realtime_timeseries
+    if ts is None:
         raise ValueError("no Python time series")
-    return r.timeseries
+    return ts
 
 
 def _inverse_vars(raw: bool) -> tuple[StageVar, ...]:
@@ -450,6 +481,19 @@ def _inverse_vars(raw: bool) -> tuple[StageVar, ...]:
         _var("ad2cp_inv.profile_uocn", lambda r: np.real(_inverse(r, raw)[1].UVocn), atol=INVERSE_ATOL),
         _var("ad2cp_inv.profile_vocn", lambda r: np.imag(_inverse(r, raw)[1].UVocn), atol=INVERSE_ATOL),
         _var("ad2cp_inv.profile_wocn", lambda r: _inverse(r, raw)[1].Wocn, atol=INVERSE_ATOL),
+        *(
+            _var(
+                f"ad2cp_inv.profile_{name}",
+                lambda r, name=name: getattr(_inverse(r, raw)[1], name),
+                atol=INVERSE_ATOL,
+            )
+            for name in _PROFILE_2026B
+        ),
+        _var("ad2cp_inv.mean_heading", lambda r: _inverse(r, raw)[1].mean_heading, atol=INVERSE_ATOL),
+        *(
+            _var(f"timeseries_adcp.{name}", lambda r, name=name: _timeseries(r, raw)[name])
+            for name in ("time", "Ux", "Uy", "Uz", "speed_ttw_solution")
+        ),
     )
 
 
@@ -473,9 +517,9 @@ STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
         _var("adcp_realtime.range", lambda r: r.files.Range),
         _var("adcp_realtime.TiltFactor", lambda r: r.files.TiltFactor),
         _var("adcp_realtime.TiltFactor_ad2cp", lambda r: r.files.TiltFactor_ad2cp),
-        # Not adcp_realtime.Ux/Uy/Uz, for now: ad2cp_matlab 2025b rotates U/V by the declination before working
-        # them out, so its instrument-frame velocities are turned by the declination too. 2026b puts the rotation
-        # after them again; Python already does. They come back with the port of 2026b.
+        _var("adcp_realtime.Ux", lambda r: r.files.Ux),
+        _var("adcp_realtime.Uy", lambda r: r.files.Uy),
+        _var("adcp_realtime.Uz", lambda r: r.files.Uz),
     ),
     "realtime_clean": tuple(
         _var(f"adcp_realtime.{name}", lambda r, name=name: getattr(r.clean, name))
@@ -492,13 +536,7 @@ STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
         for stage in ("raw_load", "raw_clean")
     },
     "realtime_inverse": _inverse_vars(raw=False),
-    "raw_inverse": (
-        *_inverse_vars(raw=True),
-        *(
-            _var(f"timeseries_adcp.{name}", lambda r, name=name: _timeseries(r)[name])
-            for name in ("time", "Ux", "Uy", "Uz", "speed_ttw_solution")
-        ),
-    ),
+    "raw_inverse": _inverse_vars(raw=True),
 }
 
 
@@ -601,6 +639,51 @@ def _compare_nortek(ref: dict[str, Any], result: PythonDive) -> list[Mismatch]:
     return mismatches
 
 
+# The track over ground's fields (ad2cp_matlab_processing.m 2026b), in m (x/y) or degrees (latitude/longitude)
+TRACK_FIELDS = tuple(f.name for f in dataclasses.fields(ADCPFiles.TrackOverGround))
+# x/y sum the inverse's velocities over a dive (~1e4 s), so its rounding (~1e-9 m/s) can grow to ~1e-5 m:
+# ad2cp_matlab's own goldens moved by 7.9e-6 m between CPUs. Measured 2026-12-16 (arm64): 6e-10 m, 1.4e-14 deg.
+# 0.1 mm either way; latitude/longitude are those over ~1e5 m per degree.
+TRACK_XY_ATOL = 1e-4
+TRACK_LATLON_ATOL = 1e-9
+
+
+def _compare_processing(ref: dict[str, Any], result: PythonDive) -> list[Mismatch]:
+    """Compares the tracks over ground, realtime and raw, each where MATLAB or Python made one.
+
+    Args:
+        ref: The processing stage's reference file contents (adcp_inv_realtime, adcp_inv_raw - [] when not run).
+        result: The Python processing's state.
+
+    Returns:
+        The variables that differ; empty when the tracks match.
+    """
+    mismatches = []
+    for name, track in (("adcp_inv_realtime", result.track), ("adcp_inv_raw", result.raw_track)):
+        matlab = ref.get(name)
+        has_matlab = isinstance(matlab, dict)
+        if not has_matlab and track is None:
+            continue
+        if not has_matlab or track is None:
+            side = "MATLAB" if has_matlab else "Python"
+            mismatches.append(Mismatch(name, f"only {side} made a track over ground"))
+            continue
+        for field_n in TRACK_FIELDS:
+            path = f"{name}.{field_n}"
+            try:
+                mat = mat_lookup(ref, path)
+            except KeyError:
+                mismatches.append(Mismatch(path, "not in the reference"))
+                continue
+            latlon = field_n.startswith(("latitude", "longitude"))
+            mismatch = compare_arrays(
+                path, track[field_n], mat, 0.0 if latlon else RTOL, TRACK_LATLON_ATOL if latlon else TRACK_XY_ATOL
+            )
+            if mismatch is not None:
+                mismatches.append(mismatch)
+    return mismatches
+
+
 def compare_stage(ref: dict[str, Any], result: PythonDive, stage: str) -> list[Mismatch]:
     """Compares one stage's variables.
 
@@ -614,6 +697,8 @@ def compare_stage(ref: dict[str, Any], result: PythonDive, stage: str) -> list[M
     """
     if stage == "raw_nortek":
         return _compare_nortek(ref, result)
+    if stage == PROCESSING_STAGE:
+        return _compare_processing(ref, result)
     if stage in ("raw_load", "raw_clean") and getattr(result, stage) is None:
         return [Mismatch(stage, "MATLAB has raw data; Python found none")]
     if stage == "raw_inverse" and result.raw_D is None:

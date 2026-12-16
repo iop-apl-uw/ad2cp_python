@@ -189,6 +189,24 @@ class ADCPRealtimeData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
             ret_dict[f"{prefix}_soundspeed"] = map_t("Svel", lambda x: fetch_var(x) / 10.0, True)
         return ret_dict
 
+    def set_tilt_factors(self, up_looking: bool) -> None:
+        """Sets TiltFactor and TiltFactor_ad2cp from the pitch and roll.
+
+        Args:
+            up_looking: The ADCP looks up (TiltFactor is negative for a down-looking one).
+        """
+        # Tilt factor : the Z component of (0,0,1) vector transformed
+        # adcp_realtime.TiltFactor =  cos(pi*adcp_realtime.pitch/180).*cos(pi*adcp_realtime.roll/180);
+        self.TiltFactor = np.cos(np.pi * self.pitch / 180.0) * np.cos(np.pi * self.roll / 180)
+        if not up_looking:
+            self.TiltFactor *= -1.0
+        # AD2CP Tilt factor : Nortek ad2cp is optimized for pitch of 17.4 degrees (same sign up- or down-looking)
+        # adcp_realtime.TiltFactor_ad2cp =
+        #   cos(pi*(adcp_realtime.pitch-sign(adcp_realtime.pitch)*17.4)/180).*cos(pi*adcp_realtime.roll/180);
+        self.TiltFactor_ad2cp = np.cos(np.pi * (self.pitch - np.sign(self.pitch) * 17.4) / 180.0) * np.cos(
+            np.pi * self.roll / 180.0
+        )
+
     def init(self, ds: netCDF4.Dataset, ncf_name: pathlib.Path, params: ADCPConfig.Params) -> None:
         """Loads ADCP realtime variables from a dive netCDF file into this instance.
 
@@ -223,17 +241,7 @@ class ADCPRealtimeData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
                     continue
             self[int_name] = map_func(ds.variables[var_n])
 
-        # Tilt factor : the Z component of (0,0,1) vector transformed
-        # adcp_realtime.TiltFactor =  cos(pi*adcp_realtime.pitch/180).*cos(pi*adcp_realtime.roll/180);
-        self.TiltFactor = np.cos(np.pi * self.pitch / 180.0) * np.cos(np.pi * self.roll / 180)
-        if not params.up_looking:
-            self.TiltFactor *= -1.0
-        # AD2CP Tilt factor : Nortek ad2cp is optimized for pitch of 17.4 degrees (same sign up- or down-looking)
-        # adcp_realtime.TiltFactor_ad2cp =
-        #   cos(pi*(adcp_realtime.pitch-sign(adcp_realtime.pitch)*17.4)/180).*cos(pi*adcp_realtime.roll/180);
-        self.TiltFactor_ad2cp = np.cos(np.pi * (self.pitch - np.sign(self.pitch) * 17.4) / 180.0) * np.cos(
-            np.pi * self.roll / 180.0
-        )
+        self.set_tilt_factors(params.up_looking)
         # adcp_realtime.Range = (1:size(adcp_realtime.U,1))'*adcp_realtime.cellSize/1000+adcp_realtime.blanking/100;
         self.Range = np.arange(1, np.shape(self.U)[0] + 1) * self.cellSize / 1000.0 + self.blanking / 100.0
 
@@ -247,8 +255,10 @@ class GPSData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
     # Derived/calculated
     #
 
-    # GPS lat/lon on a complex plane
+    # GPS lat/lon on a complex plane - relative to LL0 once SGData.init has run (latlon2xy shifts it in place)
     LL: npt.NDArray[np.complex128] = field(default_factory=(lambda: np.empty(0, dtype=np.complex128)))
+    # The origin: the last fix before the dive, as lon + 1j*lat (set by SGData.init)
+    LL0: np.complex128 | None = None
     # Distance from origin point on complex plane
     XY: npt.NDArray[np.complex128] = field(default_factory=(lambda: np.empty(0, dtype=np.complex128)))
 
@@ -499,6 +509,7 @@ class SGData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
         ig2 = after.min()
         # Origin
         LL0 = gps.LL[ig1]
+        gps.LL0 = LL0
         self.time0 = gps.log_gps_time[ig1]
         self.time1 = gps.log_gps_time[ig2]
         gps.XY = ADCPUtils.latlon2xy(gps.LL, LL0) * 1e3  # in meters
@@ -533,7 +544,7 @@ class SGData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
             self.depth_avg_curr_north = np.nan
             if "latitude" not in ds.variables:
                 # latlon2xy above left gps.LL relative to LL0 (MATLAB's copy stays in degrees)
-                ll = gps.LL + LL0
+                ll = gps.LL + gps.LL0
                 self.longitude = np.interp(self.ctd_time, gps.log_gps_time, ll.real, left=np.nan, right=np.nan)
                 self.latitude = np.interp(self.ctd_time, gps.log_gps_time, ll.imag, left=np.nan, right=np.nan)
         else:
@@ -624,6 +635,23 @@ class ADCPProfile(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
     Wocn: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     Wttw_solution: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     Wttw_model: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    # ad2cp_matlab 2026b, down and up profiles (depth x 2) except mean_heading (2):
+    # acoustic amplitude, binned on every measurement's depth
+    A: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    # shear of the measured velocity (per ensemble, a linear fit over bins 2-8), in the glider's direction (x),
+    # across it (y) and vertical (z) - binned on the glider's depth
+    SH_x: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    SH_y: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    SH_z: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    # measured horizontal velocity next to the glider (bins 2-3), in and across the glider's direction
+    UH_x: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    UH_y: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    # measured vertical velocity next to the glider (bins 2-3)
+    W: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    # glider pitch
+    pitch: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    # mean heading of the dive and of the climb
+    mean_heading: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
 
 
 @dataclass
@@ -654,6 +682,40 @@ class ADCPInverseResults(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
     UVerr: npt.NDArray[np.complex128] = field(default_factory=(lambda: np.empty(0, dtype=np.complex128)))
     Wttw_solution: npt.NDArray[np.complex128] = field(default_factory=(lambda: np.empty(0, dtype=np.complex128)))
     Wocn_solution: npt.NDArray[np.complex128] = field(default_factory=(lambda: np.empty(0, dtype=np.complex128)))
+    # ad2cp_matlab 2026b, on the time grid (NaN between ensembles): heading and pitch, acoustic amplitude
+    # (bins x time; NaN without amplitude, as realtime data), the measured horizontal velocity turned into the
+    # glider's direction (x along, y across; bins x time), and the shear of a linear fit over bins 2-8
+    heading: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    pitch: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    A: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    UH_x: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    UH_y: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    SH_x: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    SH_y: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    SH_z: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+
+
+@dataclass
+class TrackOverGround(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
+    """The dive's track over ground on the inverse's time grid (ad2cp_matlab 2026b's ad2cp_matlab_processing.m).
+
+    x east and y north, in m from the position at the last GPS fix before the dive; the latitude/longitude from
+    them on a flat earth. ``ttw`` is the glider's motion through the water, ``total`` that plus the current: the
+    flight model's (with its depth-averaged current) and the inverse solution's.
+    """
+
+    x_ttw_model: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    y_ttw_model: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    x_total_model: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    y_total_model: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    x_total_solution: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    x_ttw_solution: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    y_total_solution: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    y_ttw_solution: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    latitude_model: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    longitude_model: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    latitude_solution: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    longitude_solution: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
 
 
 @dataclass

@@ -361,3 +361,108 @@ def test_solve_warns_when_lsqr_stops_early(monkeypatch: pytest.MonkeyPatch):
     ADCP._solve(sp.sparse.csr_array(np.diag([1.0, 1e-3])), np.array([1.0, 1.0]), "Test")
     assert len(warnings) == 2
     assert "Test inverse: lsqr stopped early (istop 3" in warnings[1]
+
+
+def test_clean_adcp_masks_ux_uy_where_u_was_cleaned_out():
+    # 2026b: Ux/Uy get the Earth-frame velocity's mask (Uz doesn't)
+    adcp_realtime, glider, gps, param = _load_raw()
+    result = ADCP.CleanADCP(adcp_realtime, glider, param)
+    assert result is not None
+    masked = np.isnan(result.U)
+    assert masked.any() and not masked.all()
+    assert np.isnan(result.Ux[masked]).all() and np.isnan(result.Uy[masked]).all()
+
+
+def _shear_case(nz: int) -> ADCPFiles.ADCPInverseResults:
+    """Two ensembles whose velocities change linearly with depth: u 0.01, v -0.02, w 0.005 per m."""
+    z = 10.0 + np.arange(nz, dtype=float)[:, np.newaxis] * np.ones((1, 2))
+    adcp = ADCPFiles.ADCPRealtimeData(
+        Z=z,
+        U=0.01 * z,
+        V=-0.02 * z,
+        W=0.005 * z,
+        heading=np.array([90.0, 0.0]),  # east: x along U; north: x along V
+        pitch=np.array([-20.0, 20.0]),
+    )
+    D = ADCPFiles.ADCPInverseResults(time=np.arange(4.0))
+    ADCP._glider_frame_fields(D, adcp, np.array([0, 2]))
+    return D
+
+
+def test_glider_frame_fields_turn_velocity_and_fit_shear():
+    D = _shear_case(10)
+    np.testing.assert_array_equal(D.heading, [90.0, np.nan, 0.0, np.nan])
+    np.testing.assert_array_equal(D.pitch, [-20.0, np.nan, 20.0, np.nan])
+    assert np.isnan(D.A).all()  # no amplitude (realtime data)
+    # Heading east: along-track is east, across (to port) north; heading north: along is north, across west
+    np.testing.assert_allclose(D.SH_x[[0, 2]], [0.01, -0.02], atol=1e-12)
+    np.testing.assert_allclose(D.SH_y[[0, 2]], [-0.02, -0.01], atol=1e-12)
+    np.testing.assert_allclose(D.SH_z[[0, 2]], [0.005, 0.005], atol=1e-12)
+    np.testing.assert_allclose(D.UH_x[:, 0], 0.01 * (10.0 + np.arange(10)), atol=1e-12)
+    assert np.isnan(D.SH_x[[1, 3]]).all()
+
+
+def test_glider_frame_fields_fit_the_bins_there_are():
+    # MATLAB indexes bins 2-8 outright and fails with fewer; four usable bins (2-5) still fit, three don't
+    np.testing.assert_allclose(_shear_case(5).SH_x[0], 0.01, atol=1e-12)
+    assert np.isnan(_shear_case(4).SH_x).all()
+
+
+def test_glider_frame_profiles_mean_heading_wraps_around_north():
+    profile = ADCPFiles.ADCPProfile()
+    for name in ("A", "SH_x", "SH_y", "SH_z", "UH_x", "UH_y", "W", "pitch"):
+        profile[name] = np.full((4, 2), np.nan)
+    profile.mean_heading = np.full(2, np.nan)
+    ones = np.ones((3, 4))
+    D = ADCPFiles.ADCPInverseResults(
+        Z=ones, A=ones, UH_x=ones, UH_y=ones, W=ones,
+        Z0=np.array([1.0, 2.0, 2.0, 1.0]), pitch=np.ones(4), SH_x=np.ones(4), SH_y=np.ones(4), SH_z=np.ones(4),
+        heading=np.array([359.0, 1.0, 170.0, 190.0]),
+    )  # fmt: skip
+    ADCP._glider_frame_profiles(profile, D, np.array([0, 1]), np.array([2, 3]), np.arange(4.0), np.arange(4))
+    assert abs((profile.mean_heading[0] + 180.0) % 360.0 - 180.0) < 1e-9
+    np.testing.assert_allclose(profile.mean_heading[1], 180.0)
+    np.testing.assert_array_equal(profile.A[:, 0], [np.nan, 1.0, np.nan, np.nan])
+
+
+def _track_case(dac: float) -> tuple[ADCPFiles.TrackOverGround, np.ndarray]:
+    """1 m/s east through the water, the current 0.5 m/s east; the dive starts (GPS) at t=100 at 45N 10E."""
+    t = np.arange(0.0, 1001.0, 10.0)
+    glider = ADCPFiles.SGData(
+        ctd_time=t, UV1=np.ones(t.size, dtype=complex), depth_avg_curr_east=dac, depth_avg_curr_north=0.0,
+        time0=np.float64(100.0),
+    )  # fmt: skip
+    gt = np.arange(0.0, 1001.0, 20.0)
+    D = ADCPFiles.ADCPInverseResults(
+        time=gt, UVttw_solution=np.ones(gt.size, dtype=complex), UVocn_solution=np.full(gt.size, 0.5 + 0j)
+    )
+    gps = ADCPFiles.GPSData(
+        log_gps_time=np.array([100.0, 1000.0]), LL=np.array([0j, 0.01 + 0j]), LL0=np.complex128(10.0 + 45.0j)
+    )
+    return ADCP.track_over_ground(D, glider, gps), gt
+
+
+def test_track_over_ground_sums_the_velocities_from_the_dive_start():
+    track, gt = _track_case(0.5)
+    np.testing.assert_allclose(track.x_ttw_solution, gt - 100.0)
+    np.testing.assert_allclose(track.x_total_solution, 1.5 * (gt - 100.0))
+    np.testing.assert_array_equal(track.y_total_solution, np.zeros(gt.size))
+    np.testing.assert_allclose(track.latitude_solution, 45.0)
+    np.testing.assert_allclose(
+        track.longitude_solution, 10.0 + 1.5 * (gt - 100.0) / (ADCP.M_PER_DEG_LAT * np.cos(np.pi / 4))
+    )
+    # The flight model's, on the CTD times binned to the grid: near zero at the start, 1.5x the through-water one
+    assert abs(track.x_ttw_model[5]) < 10.0
+    np.testing.assert_allclose(track.x_total_model, 1.5 * track.x_ttw_model)
+
+
+def test_track_over_ground_without_dac_has_a_zero_total_model_track():
+    # gsm speeds: no depth-averaged current, so cumsum 'omitnan' drops every term - as MATLAB's
+    track, _ = _track_case(np.nan)
+    np.testing.assert_array_equal(track.x_total_model, 0.0)
+    assert np.nanmax(track.x_ttw_model) > 0
+
+
+def test_track_over_ground_needs_the_gps_origin():
+    with pytest.raises(ValueError, match="gps.LL0 is not set"):
+        ADCP.track_over_ground(ADCPFiles.ADCPInverseResults(), ADCPFiles.SGData(), ADCPFiles.GPSData())

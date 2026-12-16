@@ -30,6 +30,7 @@
 
 """Basestation extension for building the whole-mission ADCP netCDF file."""
 
+import dataclasses
 import pathlib
 import pdb
 import sys
@@ -52,6 +53,7 @@ import Utils2
 from BaseLog import BaseLogger, log_debug, log_error, log_info, log_warning
 
 import ADCPConfig
+import ADCPFiles
 import ADCPUtils
 
 DEBUG_PDB = False
@@ -229,6 +231,27 @@ def main(
         "inverse_profile_velocity_east": True,
         "inverse_profile_velocity_vertical": True,
     }
+    # Added with ad2cp_matlab 2026b: dive files from before it lack them, and get NaNs of the right shape rather
+    # than losing the dive. "profile": depth x (down, up); "per_profile": one per cast; "glider": one per
+    # inverse_time; "timeseries": one per ensemble (nothing when absent).
+    optional_vars = {
+        "inverse_profile_amplitude": "profile",
+        "inverse_profile_shear_x": "profile",
+        "inverse_profile_shear_y": "profile",
+        "inverse_profile_shear_z": "profile",
+        "inverse_profile_near_velocity_x": "profile",
+        "inverse_profile_near_velocity_y": "profile",
+        "inverse_profile_near_velocity_vertical": "profile",
+        "inverse_profile_pitch": "profile",
+        "inverse_profile_mean_heading": "per_profile",
+        **{f"inverse_track_{f.name}": "glider" for f in dataclasses.fields(ADCPFiles.TrackOverGround)},
+        "timeseries_time": "timeseries",
+        "timeseries_velocity_x": "timeseries",
+        "timeseries_velocity_y": "timeseries",
+        "timeseries_velocity_z": "timeseries",
+        "timeseries_speed_ttw": "timeseries",
+    }
+    missing_optional: set[str] = set()
 
     # Extents
     lat_max = -90.0
@@ -244,7 +267,7 @@ def main(
     mission_temperature = []
     mission_salinity = []
 
-    mission_accums = {v: [] for v in mission_vars}
+    mission_accums = {v: [] for v in (*mission_vars, *optional_vars)}
 
     log_info("Started processing")
 
@@ -256,8 +279,8 @@ def main(
         ds = Utils.open_netcdf_file(ncf_name, "r", mask_results=True)
 
         try:
-            vars_tmp = {v: None for v in mission_vars}
-            for var_name in vars_tmp:
+            vars_tmp: dict[str, np.ndarray] = {}
+            for var_name in mission_vars:
                 vars_tmp[var_name] = ds.variables[var_meta[var_name].nc_varname][:].filled(fill_value=np.nan)
         except KeyError as e:
             msg = f"Could not load {e} from {ncf_name} - skipping"
@@ -271,6 +294,21 @@ def main(
             continue
 
         f_adcp_present = True
+
+        for var_name, kind in optional_vars.items():
+            nc_name = var_meta[var_name].nc_varname
+            if nc_name in ds.variables:
+                vars_tmp[var_name] = ds.variables[nc_name][:].filled(fill_value=np.nan)
+                continue
+            missing_optional.add(var_name)
+            if kind == "profile":
+                vars_tmp[var_name] = np.full(np.shape(vars_tmp["inverse_profile_velocity_east"]), np.nan)
+            elif kind == "per_profile":
+                vars_tmp[var_name] = np.full(2, np.nan)
+            elif kind == "glider":
+                vars_tmp[var_name] = np.full(np.shape(vars_tmp["inverse_time"]), np.nan)
+            else:
+                vars_tmp[var_name] = np.empty(0)
 
         try:
             # This is "inverse_profile_depth" - from the profile_vars
@@ -332,6 +370,13 @@ def main(
         log_error("No ad2cp_inv_profile_depth in any ADCP dive file - no mission profile")
         return 1
 
+    if missing_optional:
+        log_info(
+            f"Some dive files predate {', '.join(sorted(missing_optional))} (ad2cp_matlab 2026b) - NaN for those dives;"
+            " reprocess them to fill them in"
+        )
+    mission_vars |= {v: kind == "profile" for v, kind in optional_vars.items()}
+
     mission_var_arrs = {}
     non_nans = []
 
@@ -360,7 +405,7 @@ def main(
     for v, is_profile in mission_vars.items():
         if is_profile:
             ad2cp_variable_mapping[v] = mission_var_arrs[v][:deepest_i, :]
-        else:
+        elif mission_var_arrs[v].size:  # no dive has the time series - leave it out
             ad2cp_variable_mapping[v] = mission_var_arrs[v]
 
     ad2cp_variable_mapping["profile_temperature"] = np.vstack(mission_temperature).T[:deepest_i, :]

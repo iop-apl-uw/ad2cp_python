@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Follows ad2cp_matlab 2026b (tag drop-2026b); the MATLAB references are regenerated from it, with a
+  `processing` stage (the track over ground) and a glider-frame (XYZ) realtime fixture (sg197 RIOT_Aug26 dive 7):
+  - Realtime, Earth-coordinate data: the heading gets the magnetic declination (after the instrument-frame
+    velocities are worked out). Realtime Ux/Uy/Uz are compared with MATLAB again (2026b undoes 2025b's
+    declination on them).
+  - Glider-frame (XYZ) realtime data with `use_glider_compass`: the tilt factors come from the glider's pitch and
+    roll, as the rotation does (they used the ADCP's). Changes the depth of each bin, and so the results.
+  - Cleaning masks the glider-frame Ux/Uy where the Earth-frame velocity was cleaned out.
+  - The realtime processing makes the near-glider time series as well (it was raw only).
+- BaseADCP: `--adcp_include_updated_latlon` is on by default, and the updated lat/lon
+  (`ad2cp_longitude`/`ad2cp_latitude`, now double, 6 decimals) is the inverse solution's track over ground on the
+  inverse's time grid (ad2cp_matlab 2026b's flat-earth track from the last GPS fix before the dive). The geodesic
+  dead reckoning from GPS2 to the final fix it replaces (`GenerateNewLatLons`) is kept, commented out, as the
+  alternative.
+- BaseADCPMission: a dive file without the variables added here (processed before) keeps its dive in the mission
+  file, with NaN for them; it was dropped for any missing variable.
 - Follows ad2cp_matlab 2026 (tag drop-2026): a reorganisation (`ad2cp_matlab_adcp_data.m`) and lower-case
   field names, with no change to the numbers. The MATLAB references are regenerated from it (values identical to
   2025b's); `CompareToMat` and `tools/matlab/reference_dive.m` follow the new names and order. No change to the
@@ -55,6 +71,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- ad2cp_matlab 2026b outputs, in SGADCP's realtime and raw files and the basestation's per-dive and mission
+  files: profiles of the shear (a linear fit over bins 2-8), the near-glider velocity along and across the
+  glider's heading and W (bins 2-3), pitch and acoustic amplitude (`ad2cp_inv_profile_shear_x/_y/_z`, `_uh_x/_y`,
+  `_w`, `_pitch`, `_amplitude`), each profile's mean heading (`ad2cp_inv_profile_mean_heading`), and the track over
+  ground on the inverse's time grid (`ad2cp_inv_glider_latitude/_longitude` and `_model`, `_x/_y_total`,
+  `_x/_y_ttw`, and the flight model's; `ADCP.track_over_ground`). The realtime file gets the near-glider time
+  series too. The shear fit uses the bins there are when fewer than 8 (MATLAB fails).
 - `ad2cp_timeseries_speed_ttw` (`-adcp-raw.nc`): the raw inverse's speed through the water at each ensemble
   (ad2cp_matlab 2025b's `timeseries_adcp.speed_ttw_solution`).
 - `next_dive_gps` (adcp config `params:`): whether a dive's GPS window is closed by the next dive's GPS2 (its last

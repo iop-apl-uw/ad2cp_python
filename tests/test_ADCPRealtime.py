@@ -120,6 +120,8 @@ def test_enu_rotates_u_v_by_the_declination_after_the_instrument_frame():
     np.testing.assert_array_equal(turned.W, plain.W)
     for name in ("Ux", "Uy", "Uz"):
         np.testing.assert_array_equal(turned[name], plain[name])
+    # 2026b: the heading gets the declination too, once the instrument-frame velocities are worked out
+    np.testing.assert_allclose(turned.heading, plain.heading + 15.2)
 
 
 def test_xyz_then_enu_round_trips_to_original_instrument_frame():
@@ -187,6 +189,8 @@ def test_xyz_coordinate_system_uses_glider_compass_when_enabled():
     np.testing.assert_allclose(adcp_realtime.heading, [90.0])
     np.testing.assert_allclose(adcp_realtime.pitch, [0.0])
     np.testing.assert_allclose(adcp_realtime.roll, [0.0])
+    # 2026b: the tilt factors come from the glider's pitch and roll (level), not the ADCP's (45, 45)
+    np.testing.assert_allclose(adcp_realtime.TiltFactor, [1.0])
     np.testing.assert_allclose(adcp_realtime.U, raw_U)
     np.testing.assert_allclose(adcp_realtime.V, raw_V)
     np.testing.assert_allclose(adcp_realtime.W, raw_W)

@@ -296,19 +296,38 @@ def _raw_args(mission_dir: pathlib.Path, process: str = "both") -> list[str]:
     return ["--mission_dir", str(mission_dir), "--adcp_raw_dir", str(mission_dir), "--process", process]
 
 
+def _check_2026b_outputs(ds: netCDF4.Dataset) -> None:
+    n_profiles = ds.dimensions["ad2cp_inv_profile"].size
+    n_depths = ds.dimensions["ad2cp_inv_profile_point"].size
+    for name in ("shear_x", "shear_y", "shear_z", "uh_x", "uh_y", "w", "pitch", "amplitude"):
+        assert ds.variables[f"ad2cp_inv_profile_{name}"].shape == (n_depths, n_profiles)
+    heading = ds.variables["ad2cp_inv_profile_mean_heading"][:]
+    assert heading.shape == (n_profiles,) and np.all((heading > -360) & (heading < 360))
+    n_points = ds.dimensions["ad2cp_inv_glider_point"].size
+    lat = ds.variables["ad2cp_inv_glider_latitude"][:]
+    assert ds.variables["ad2cp_inv_glider_time"].shape == lat.shape == (n_points,)
+    # The track starts at the GPS fix before the dive and stays near it (a dive covers a few km)
+    lat0 = ds.variables["ad2cp_inv_profile_latitude"][0]
+    assert np.nanmax(np.abs(lat - lat0)) < 0.1
+
+
 def test_main_both_writes_realtime_and_raw_files(tmp_path: pathlib.Path):
     mission_dir = _raw_dive_mission(tmp_path)
     assert SGADCP.main([*_raw_args(mission_dir), "--save_details"]) == 0
     (realtime_nc,) = mission_dir.glob("*-adcp-realtime.nc")
     (raw_nc,) = mission_dir.glob("*-adcp-raw.nc")
     with netCDF4.Dataset(realtime_nc) as ds:
-        assert "ad2cp_timeseries_ux" not in ds.variables
+        # 2026b: the realtime file has the near-glider time series too, and both have the new profiles and track
+        assert "realtime data" in ds.variables["ad2cp_timeseries_ux"].comments
         assert "realtime data" in ds.variables["ad2cp_inv_profile_uocn"].comments
+        _check_2026b_outputs(ds)
     with netCDF4.Dataset(raw_nc) as ds:
         assert ds.variables["ad2cp_inv_profile_dive"][:].tolist() == [5, 5]
         assert "raw data" in ds.variables["ad2cp_inv_profile_uocn"].comments
         n = ds.dimensions["ad2cp_timeseries_point"].size
         assert n > 100 and ds.variables["ad2cp_timeseries_uz"].shape == (n,)
+        assert "raw data" in ds.variables["ad2cp_timeseries_ux"].comments
+        _check_2026b_outputs(ds)
         speed = ds.variables["ad2cp_timeseries_speed_ttw"][:]
         assert speed.shape == (n,) and 0.05 < np.nanmedian(speed) < 1.0  # a glider's speed through the water
     with h5py.File(mission_dir / "p2650005_raw.hdf5") as hdf:

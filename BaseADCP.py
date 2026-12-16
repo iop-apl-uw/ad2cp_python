@@ -30,15 +30,14 @@
 """Basestation extension for per-dive ADCP post-processing."""
 
 import argparse
+import dataclasses
 import pathlib
 import pdb
 import shutil
 import sys
 import traceback
 
-import netCDF4
 import numpy as np
-from pyproj import Geod
 
 # This needs to be imported before the ADCP files to make sure the Logging infrastructure for the basestation
 # is picked up instead of that from the ADCP
@@ -55,6 +54,7 @@ from NcVarMeta import NcVarMeta
 import ADCP
 import ADCPConfig
 import ADCPFiles
+import ADCPRaw
 import ADCPRealtime
 import ADCPUtils
 
@@ -69,80 +69,84 @@ def DEBUG_PDB_F() -> None:
         pdb.post_mortem(traceb)
 
 
-def GenerateNewLatLons(
-    ds: netCDF4.Dataset, D: ADCPFiles.ADCPInverseResults
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Dead-reckons lat/lon positions between the dive's two GPS fixes using the inverse solution.
-
-    Args:
-        ds: Open dive netCDF dataset, for the GPS fixes.
-        D: Inverse results on the ADCP ensemble time grid, for ocean/glider velocities.
-
-    Returns:
-        A tuple ``(lons, lats, times)`` of dead-reckoned positions and times
-        between the dive's GPS1 and GPS2 fixes.
-    """
-    gps_lons = ds.variables["log_gps_lon"][:]
-    gps_lats = ds.variables["log_gps_lat"][:]
-    gps_times = ds.variables["log_gps_time"][:]
-
-    # TODO - Need to get the lat/lon for the positions before GPS2
-    # Do that by doing a separate inegration starting at GPS1 for the surface drifts and
-    # combining the two vectors
-
-    # i_dive = np.logical_and(gps_times[1] <= D.time, D.time <= gps_times[2])
-    i_dive = np.logical_and(D.time >= gps_times[1], D.time <= gps_times[2])
-    total_speed = D.UVocn_solution[i_dive] + D.UVttw_solution[i_dive]
-    duration = np.hstack((D.time[i_dive][0] - gps_times[1], np.diff(D.time[i_dive])))
-
-    # pdb.set_trace()
-    azimuths = np.degrees(np.pi / 2.0 - np.angle(total_speed))
-    distances = np.abs(total_speed) * duration
-
-    geod = Geod(ellps="WGS84")
-    lons = [gps_lons[1]]
-    lats = [gps_lats[1]]
-    times = [gps_times[1]]
-    # Needs to be one point at a time in a loop
-    for ii in range(len(azimuths)):
-        lon, lat, _ = geod.fwd(lons[-1], lats[-1], azimuths[ii], distances[ii])
-        lons.append(lon)
-        lats.append(lat)
-        times.append(D.time[i_dive][ii])
-    lons.append(gps_lons[2])
-    lats.append(gps_lats[2])
-    times.append(gps_times[2])
-
-    # Perform quick back check - from the test data,
-    # log_info("Check for lat/lon calculation")
-    # for ii in range(len(lons) - 1):
-    #    _, _, dist = geod.inv(lons[ii], lats[ii], lons[ii + 1], lats[ii + 1])
-    #    log_info(f"{ii}:{dist}")
-    az, _, dist = geod.inv(lons[0], lats[0], lons[-2], lats[-2])
-    last_az, _, last_dist = geod.inv(lons[0], lats[0], lons[-1], lats[-1])
-    log_info(f"{az:.2f}:{dist:.2f} {last_az:.2f}:{last_dist:.2f}")
-
-    # Using 2d local approximation
-    # m_per_deg = 111120.0
-    # lon_fac = np.cos(np.radians((gps_lats[1] + gps_lats[2]) / 2))
-
-    # alt_lons = [gps_lons[1]]
-    # alt_lats = [gps_lats[1]]
-    # alt_times = [gps_times[1]]
-    # for ii in range(len(total_speed)):
-    #     lon, lat, _ = geod.fwd(alt_lons[-1], alt_lats[-1], azimuths[ii], distances[ii])
-    #     alt_lons.append(alt_lons[-1] + total_speed[ii].real * duration[ii] / m_per_deg * lon_fac)
-    #     alt_lats.append(alt_lats[-1] + total_speed[ii].imag * duration[ii] / m_per_deg)
-    #     alt_times.append(D.time[i_dive][ii])
-    # alt_lons.append(gps_lons[2])
-    # alt_lats.append(gps_lats[2])
-    # alt_times.append(gps_times[2])
-
-    # for ii in range(len(lons) - 1):
-    #     _, _, dist = geod.inv(alt_lons[ii], alt_lats[ii], alt_lons[ii + 1], alt_lats[ii + 1])
-    #     log_info(f"{ii}:{dist}")
-
-    return (np.array(lons), np.array(lats), np.array(times))
+# The alternative to ADCP.track_over_ground (ad2cp_matlab 2026b's flat-earth track, used since 2026-12): a
+# geodesic (WGS84, pyproj) dead reckoning of the inverse solution from GPS2 to the final GPS, stepping
+# one point at a time. Kept for reference (Geoff); it needs `import netCDF4` and `from pyproj import Geod`.
+#
+# def GenerateNewLatLons(
+#     ds: netCDF4.Dataset, D: ADCPFiles.ADCPInverseResults
+# ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+#     """Dead-reckons lat/lon positions between the dive's two GPS fixes using the inverse solution.
+#
+#     Args:
+#         ds: Open dive netCDF dataset, for the GPS fixes.
+#         D: Inverse results on the ADCP ensemble time grid, for ocean/glider velocities.
+#
+#     Returns:
+#         A tuple ``(lons, lats, times)`` of dead-reckoned positions and times
+#         between the dive's GPS1 and GPS2 fixes.
+#     """
+#     gps_lons = ds.variables["log_gps_lon"][:]
+#     gps_lats = ds.variables["log_gps_lat"][:]
+#     gps_times = ds.variables["log_gps_time"][:]
+#
+#     # TODO - Need to get the lat/lon for the positions before GPS2
+#     # Do that by doing a separate inegration starting at GPS1 for the surface drifts and
+#     # combining the two vectors
+#
+#     # i_dive = np.logical_and(gps_times[1] <= D.time, D.time <= gps_times[2])
+#     i_dive = np.logical_and(D.time >= gps_times[1], D.time <= gps_times[2])
+#     total_speed = D.UVocn_solution[i_dive] + D.UVttw_solution[i_dive]
+#     duration = np.hstack((D.time[i_dive][0] - gps_times[1], np.diff(D.time[i_dive])))
+#
+#     # pdb.set_trace()
+#     azimuths = np.degrees(np.pi / 2.0 - np.angle(total_speed))
+#     distances = np.abs(total_speed) * duration
+#
+#     geod = Geod(ellps="WGS84")
+#     lons = [gps_lons[1]]
+#     lats = [gps_lats[1]]
+#     times = [gps_times[1]]
+#     # Needs to be one point at a time in a loop
+#     for ii in range(len(azimuths)):
+#         lon, lat, _ = geod.fwd(lons[-1], lats[-1], azimuths[ii], distances[ii])
+#         lons.append(lon)
+#         lats.append(lat)
+#         times.append(D.time[i_dive][ii])
+#     lons.append(gps_lons[2])
+#     lats.append(gps_lats[2])
+#     times.append(gps_times[2])
+#
+#     # Perform quick back check - from the test data,
+#     # log_info("Check for lat/lon calculation")
+#     # for ii in range(len(lons) - 1):
+#     #    _, _, dist = geod.inv(lons[ii], lats[ii], lons[ii + 1], lats[ii + 1])
+#     #    log_info(f"{ii}:{dist}")
+#     az, _, dist = geod.inv(lons[0], lats[0], lons[-2], lats[-2])
+#     last_az, _, last_dist = geod.inv(lons[0], lats[0], lons[-1], lats[-1])
+#     log_info(f"{az:.2f}:{dist:.2f} {last_az:.2f}:{last_dist:.2f}")
+#
+#     # Using 2d local approximation
+#     # m_per_deg = 111120.0
+#     # lon_fac = np.cos(np.radians((gps_lats[1] + gps_lats[2]) / 2))
+#
+#     # alt_lons = [gps_lons[1]]
+#     # alt_lats = [gps_lats[1]]
+#     # alt_times = [gps_times[1]]
+#     # for ii in range(len(total_speed)):
+#     #     lon, lat, _ = geod.fwd(alt_lons[-1], alt_lats[-1], azimuths[ii], distances[ii])
+#     #     alt_lons.append(alt_lons[-1] + total_speed[ii].real * duration[ii] / m_per_deg * lon_fac)
+#     #     alt_lats.append(alt_lats[-1] + total_speed[ii].imag * duration[ii] / m_per_deg)
+#     #     alt_times.append(D.time[i_dive][ii])
+#     # alt_lons.append(gps_lons[2])
+#     # alt_lats.append(gps_lats[2])
+#     # alt_times.append(gps_times[2])
+#
+#     # for ii in range(len(lons) - 1):
+#     #     _, _, dist = geod.inv(alt_lons[ii], alt_lats[ii], alt_lons[ii + 1], alt_lats[ii + 1])
+#     #     log_info(f"{ii}:{dist}")
+#
+#     return (np.array(lons), np.array(lats), np.array(times))
 
 
 def convert_to_base_meta(var_meta_d: ADCPConfig.NCVarMeta, nc_info: tuple[str, ...], f_include: bool) -> NcVarMeta:
@@ -365,7 +369,7 @@ def load_additional_arguments() -> tuple[list[str], dict[str, str], dict[str, Ba
                 },
             ),
             "adcp_include_updated_latlon": BaseOptsType.options_t(
-                False,
+                True,
                 {
                     "Base",
                     "BaseADCP",
@@ -377,7 +381,7 @@ def load_additional_arguments() -> tuple[list[str], dict[str, str], dict[str, Ba
                 ("--adcp_include_updated_latlon",),
                 bool,
                 {
-                    "help": "Include estimated lat/lons based on adcp estimates",
+                    "help": "Include the glider's lat/lon from the ADCP inverse's track over ground (on by default)",
                     "section": "adcp",
                     "option_group": "adcp",
                     "action": argparse.BooleanOptionalAction,
@@ -530,9 +534,14 @@ def main(
             ds.close()
             continue
 
+        # The near-glider time series, from the cleaned data before the inverse (ad2cp_matlab 2026b)
+        timeseries = ADCPRaw.near_glider_timeseries(adcp_realtime)
+
         # Perfrom inverse
         try:
             D, profile, variables_for_plot, inverse_tmp = ADCP.Inverse(adcp_realtime, gps, glider, weights, param, {})
+            ADCPRaw.add_speed_ttw(timeseries, D)
+            track = ADCP.track_over_ground(D, glider, gps)
         except Exception:
             DEBUG_PDB_F()
             log_error("Problem performing inverse calculation", "exc")
@@ -568,7 +577,26 @@ def main(
             "inverse_profile_velocity_north": profile.UVocn.imag,
             "inverse_profile_velocity_east": profile.UVocn.real,
             "inverse_profile_velocity_vertical": profile.Wocn,
+            # ad2cp_matlab 2026b: profiles of the measurements in the glider's frame
+            "inverse_profile_amplitude": profile.A,
+            "inverse_profile_shear_x": profile.SH_x,
+            "inverse_profile_shear_y": profile.SH_y,
+            "inverse_profile_shear_z": profile.SH_z,
+            "inverse_profile_near_velocity_x": profile.UH_x,
+            "inverse_profile_near_velocity_y": profile.UH_y,
+            "inverse_profile_near_velocity_vertical": profile.W,
+            "inverse_profile_pitch": profile.pitch,
+            "inverse_profile_mean_heading": profile.mean_heading,
+            # The near-glider time series
+            "timeseries_time": timeseries.time,
+            "timeseries_velocity_x": timeseries.Ux,
+            "timeseries_velocity_y": timeseries.Uy,
+            "timeseries_velocity_z": timeseries.Uz,
+            "timeseries_speed_ttw": timeseries.speed_ttw_solution,
         }
+        # The track over ground, on the inverse's time grid (inverse_time)
+        for f in dataclasses.fields(ADCPFiles.TrackOverGround):
+            ad2cp_variable_mapping[f"inverse_track_{f.name}"] = track[f.name]
 
         if base_opts.adcp_include_frame_vel:
             # ADCP velocities in glider frame coordinates
@@ -579,22 +607,18 @@ def main(
                 "ad2cp_frame_time": adcp_realtime.time,
             }
 
-        # Generate new lat/lon values
+        # Updated lat/lon values: the inverse solution's track over ground (ad2cp_matlab 2026b). The geodesic
+        # GenerateNewLatLons above is the alternative:
+        #     new_lons, new_lats, new_times = GenerateNewLatLons(ds, D)
+        #     "ad2cp_longitude": new_lons[1:-1], "ad2cp_latitude": new_lats[1:-1],
+        #     "ad2cp_lonlat_time": new_times[1:-1],
+        # (its returns include the starting and ending GPS positions, dropped when written)
         if base_opts.adcp_include_updated_latlon:
-            new_lons = new_lats = new_times = None
-            try:
-                new_lons, new_lats, new_times = GenerateNewLatLons(ds, D)
-            except Exception:
-                DEBUG_PDB_F()
-                log_error(f"Problem computing updated lat/lons from {dive_nc_file_name}", "exc")
-            else:
-                # Returns include the starting and ending GPS position, so drop
-                # those when writing out
-                ad2cp_variable_mapping |= {
-                    "ad2cp_longitude": new_lons[1:-1],
-                    "ad2cp_latitude": new_lats[1:-1],
-                    "ad2cp_lonlat_time": new_times[1:-1],
-                }
+            ad2cp_variable_mapping |= {
+                "ad2cp_longitude": track.longitude_solution,
+                "ad2cp_latitude": track.latitude_solution,
+                "ad2cp_lonlat_time": D.time,
+            }
 
         strip_meta = {}
         for key_n in ad2cp_variable_mapping:

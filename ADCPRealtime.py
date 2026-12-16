@@ -63,7 +63,7 @@ def TransformToInstrument(
     - ``coordinateSystem == 0``: the raw ``U``/``V``/``W`` are already ENU: the
       inverse heading/tilt rotation is applied to compute ``Ux``/``Uy``/``Uz``. The
       onboard processing used magnetic north, so ``U``/``V`` are then rotated by
-      ``glider.magnetic_variation`` to true north.
+      ``glider.magnetic_variation`` to true north, and the heading gets the declination.
     - ``coordinateSystem == 1``: the raw ``U``/``V``/``W`` are already instrument
       frame (copied to ``Ux``/``Uy``/``Uz``); the forward heading/tilt rotation is
       applied to compute Earth-frame ``U``/``V``/``W``, overwriting the raw
@@ -124,6 +124,9 @@ def TransformToInstrument(
         UU = (adcp_realtime.U + 1j * adcp_realtime.V) * np.exp(-1j * np.pi * glider.magnetic_variation / 180.0)
         adcp_realtime.U = UU.real
         adcp_realtime.V = UU.imag
+        # The heading too, now that the instrument-frame velocities are worked out (2026b):
+        # adcp_realtime.heading=adcp_realtime.heading+glider.magnetic_variation; % NOW, correct it.
+        adcp_realtime.heading = adcp_realtime.heading + glider.magnetic_variation
 
     elif adcp_realtime.coordinateSystem == 1:
         # Real-time data is already in instrument (XYZ) frame.
@@ -134,6 +137,8 @@ def TransformToInstrument(
             )
             adcp_realtime.pitch = ADCPUtils.interp1d(glider.time, glider.eng_pitchAng, adcp_realtime.time)
             adcp_realtime.roll = ADCPUtils.interp1d(glider.time, glider.eng_rollAng, adcp_realtime.time)
+            # ad2cp_matlab 2026b works the tilt factors out after this, so from the glider's pitch and roll
+            adcp_realtime.set_tilt_factors(param.up_looking)
 
         adcp_realtime.Ux = adcp_realtime.U.copy()
         adcp_realtime.Uy = adcp_realtime.V.copy()

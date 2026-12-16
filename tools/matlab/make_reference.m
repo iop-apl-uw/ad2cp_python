@@ -73,6 +73,7 @@ fixtures = {
   528, 'EKAMSAT_Apr24',     160, 'sg528_EKAMSAT_Apr24',     1, 1000
   171, 'RIOT_18Mar26',       31, 'sg171_RIOT_18Mar26',      1, 1000
   265, 'M03JAN2026',        108, 'sg265_M03JAN2026',        0, 1025 % sg265_adcp.yml
+  197, 'RIOT_Aug26',          7, 'xyz_frame',               1, 1000 % realtime in glider (XYZ) coordinates, 2026b
 };
 % Not 2019 dives (NISKINe_May19): their netCDF has no ad2cp_cellSize/blanking, and ad2cp_matlab_files' "in 2019"
 % fallback reads adcp_raw, which it never loads - it fails in every ad2cp_matlab version. The Python loader

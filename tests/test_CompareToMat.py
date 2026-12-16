@@ -34,6 +34,7 @@ import h5py
 import numpy as np
 import pytest
 
+import ADCPFiles
 import ADCPRaw
 import CompareToMat
 
@@ -236,7 +237,6 @@ def test_compare_nortek_reports_files_parts_and_fields():
     assert mismatches["N_1_1.Average.Pitch"] == "values"
 
 
-
 def test_raw_stage_without_python_data_is_reported_not_raised():
     empty = types.SimpleNamespace(raw_load=None, raw_clean=None)
     for stage in ("raw_load", "raw_clean"):
@@ -270,4 +270,31 @@ def test_run_raw_too_few_ensembles_skips_the_inverse_and_reports_it(monkeypatch:
     (mismatch,) = CompareToMat.compare_stage({}, result, "raw_inverse")
     assert mismatch.name == "inverse"
     with pytest.raises(ValueError, match="no Python time series"):
-        CompareToMat._timeseries(result)
+        CompareToMat._timeseries(result, raw=True)
+
+
+def _track_result(track: object = None, raw_track: object = None) -> types.SimpleNamespace:
+    return types.SimpleNamespace(track=track, raw_track=raw_track)
+
+
+def test_processing_reports_a_track_only_one_side_made():
+    track = ADCPFiles.TrackOverGround(**{f: np.zeros(2) for f in CompareToMat.TRACK_FIELDS})
+    (only_python,) = CompareToMat.compare_stage({"adcp_inv_realtime": np.empty(0)}, _track_result(track), "processing")  # ty: ignore[invalid-argument-type]
+    assert only_python.name == "adcp_inv_realtime" and "only Python" in only_python.reason
+    ref = {"adcp_inv_raw": {f: np.zeros(2) for f in CompareToMat.TRACK_FIELDS}}
+    (only_matlab,) = CompareToMat.compare_stage(ref, _track_result(), "processing")  # ty: ignore[invalid-argument-type]
+    assert only_matlab.name == "adcp_inv_raw" and "only MATLAB" in only_matlab.reason
+
+
+def test_processing_reports_missing_and_differing_track_fields():
+    track = ADCPFiles.TrackOverGround(**{f: np.zeros(2) for f in CompareToMat.TRACK_FIELDS})
+    fields = {f: np.zeros(2) for f in CompareToMat.TRACK_FIELDS if f != "y_ttw_model"}
+    fields["latitude_solution"] = np.array([0.0, 1e-6])  # 0.1 m: beyond the 1e-9 degree tolerance
+    fields["x_ttw_solution"] = np.array([0.0, 5e-5])  # 0.05 mm: within the 0.1 mm one
+    mismatches = CompareToMat.compare_stage({"adcp_inv_realtime": fields}, _track_result(track), "processing")  # ty: ignore[invalid-argument-type]
+    assert [m.name for m in mismatches] == ["adcp_inv_realtime.y_ttw_model", "adcp_inv_realtime.latitude_solution"]
+
+
+def test_realtime_time_series_missing_is_reported():
+    with pytest.raises(ValueError, match="no Python time series"):
+        CompareToMat._timeseries(types.SimpleNamespace(realtime_timeseries=None), raw=False)  # ty: ignore[invalid-argument-type]

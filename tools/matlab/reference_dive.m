@@ -131,8 +131,16 @@ param.dive = dive;
 
 if ~isempty(adcp_realtime) && size(adcp_realtime.U, 2) > 2
   [ad2cp_inv, param, variables_for_plots] = ad2cp_matlab_inverse(adcp_realtime, gps, glider, weights, param);
+  iz = 1:2;
+  timeseries_adcp.time = adcp_realtime.time;
+  timeseries_adcp.Ux = mean(adcp_realtime.Ux(iz, :), 1, 'omitnan');
+  timeseries_adcp.Uy = mean(adcp_realtime.Uy(iz, :), 1, 'omitnan');
+  timeseries_adcp.Uz = mean(adcp_realtime.Uz(iz, :), 1, 'omitnan');
+  timeseries_adcp.speed_ttw_solution = interp1(ad2cp_inv.glider_time, sqrt(ad2cp_inv.glider_uttw.^2 + ...
+    ad2cp_inv.glider_vttw.^2 + ad2cp_inv.glider_wttw.^2), adcp_realtime.time); % 2026b
   save_stage('realtime_inverse', struct('ad2cp_inv', ad2cp_inv, 'variables_for_plots', variables_for_plots, ...
-                                        'param', param));
+                                        'timeseries_adcp', timeseries_adcp, 'param', param));
+  clear timeseries_adcp
 end
 
 if ~isempty(adcp_raw)
@@ -147,6 +155,11 @@ if ~isempty(adcp_raw)
   save_stage('raw_inverse', struct('ad2cp_inv', ad2cp_inv, 'variables_for_plots', variables_for_plots, ...
                                    'timeseries_adcp', timeseries_adcp, 'param', param));
 end
+
+% What ad2cp_matlab_processing itself returns: the inverses above plus what it adds after them (the track over
+% ground, 2026b), so that code is checked without being copied here
+[adcp_inv_realtime, adcp_inv_raw] = ad2cp_matlab_processing(dive, param_in, weights_in);
+save_stage('processing', struct('adcp_inv_realtime', adcp_inv_realtime, 'adcp_inv_raw', adcp_inv_raw));
 end
 
 

@@ -89,8 +89,11 @@ The standalone driver is `SGADCP.py`.  Run
 to see the command line usage. By default it processes the realtime ADCP data in the per-dive netCDF files
 into `<mission>-adcp-realtime.nc`. After the mission, `--process raw` (or `both`) processes the raw data
 from the scicon's SD card - point `--adcp_raw_dir` at the directory holding its per-dive `sc<dive>*/ad2cp.dao`
-directories - into `<mission>-adcp-raw.nc`, which also holds the time series of the velocities nearest the
-glider and the glider's speed through the water (`ad2cp_timeseries_*`). The raw processing follows ad2cp_matlab's.
+directories - into `<mission>-adcp-raw.nc`. The raw processing follows ad2cp_matlab's. Both files hold the
+time series of the velocities nearest the glider and the glider's speed through the water (`ad2cp_timeseries_*`),
+profiles of the measurements in the glider's frame - shear, near-glider velocity, pitch, amplitude (raw data only)
+and mean heading (`ad2cp_inv_profile_*`) - and each dive's track over ground from the last GPS fix before it
+(`ad2cp_inv_glider_latitude`/`_longitude`, `_x_total`, ... on `ad2cp_inv_glider_time`).
 
 The standalone driver for plotting is `SGADCPPlot.py`.  Run 
 

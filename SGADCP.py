@@ -80,7 +80,19 @@ PROFILE_VARS = {
     "vttw_model": var_t(lambda x: x.UVttw_model.imag, "inverse_profile_model_velocity_north"),
     "wttw_model": var_t(lambda x: x.Wttw_model, "inverse_profile_model_velocity_vertical"),
     "uverr": var_t(lambda x: x.UVerr, "inverse_profile_velocity_error"),
+    # ad2cp_matlab 2026b
+    "A": var_t(lambda x: x.A, "inverse_profile_amplitude"),
+    "SH_x": var_t(lambda x: x.SH_x, "inverse_profile_shear_x"),
+    "SH_y": var_t(lambda x: x.SH_y, "inverse_profile_shear_y"),
+    "SH_z": var_t(lambda x: x.SH_z, "inverse_profile_shear_z"),
+    "UH_x": var_t(lambda x: x.UH_x, "inverse_profile_near_velocity_x"),
+    "UH_y": var_t(lambda x: x.UH_y, "inverse_profile_near_velocity_y"),
+    "W": var_t(lambda x: x.W, "inverse_profile_near_velocity_vertical"),
+    "pitch": var_t(lambda x: x.pitch, "inverse_profile_pitch"),
 }
+
+# The dive's track over ground (2026b), on the inverse's time grid: ADCPFiles.TrackOverGround field -> var_meta name
+TRACK_VARS = {f.name: f"inverse_track_{f.name}" for f in dataclasses.fields(ADCPFiles.TrackOverGround)}
 
 # The glider's CTD data, with --include_glider_vars
 GLIDER_VARS = {
@@ -92,7 +104,7 @@ GLIDER_VARS = {
     "latitude": var_t(lambda x: x.latitude, "glider_latitude"),
 }
 
-# The raw data's near-glider time series (ADCPRaw.NearGliderTimeseries field: var_meta name)
+# The near-glider time series, realtime and raw (ADCPRaw.NearGliderTimeseries field: var_meta name)
 TIMESERIES_VARS = {
     "time": "timeseries_time",
     "Ux": "timeseries_velocity_x",
@@ -124,6 +136,7 @@ class DiveResult:
     profile: ADCPFiles.ADCPProfile
     inverse_tmp: dict[str, Any] | None
     timeseries: ADCPRaw.NearGliderTimeseries | None = None
+    track: ADCPFiles.TrackOverGround | None = None
 
 
 @dataclasses.dataclass
@@ -143,6 +156,10 @@ class MissionResults:
     timeseries: dict[str, list[npt.NDArray[np.float64]]] = field(
         default_factory=lambda: {k: [] for k in TIMESERIES_VARS}
     )
+    mean_heading: list[npt.NDArray[np.float64]] = field(default_factory=list)
+    # The inverse's time grid and the track over ground on it
+    track_time: list[npt.NDArray[np.float64]] = field(default_factory=list)
+    track: dict[str, list[npt.NDArray[np.float64]]] = field(default_factory=lambda: {k: [] for k in TRACK_VARS})
     lon_min: float = 180.0
     lon_max: float = -180.0
     lat_min: float = 90.0
@@ -175,6 +192,12 @@ class MissionResults:
 
         for k, v in PROFILE_VARS.items():
             self.profiles[k].append(v.accessor(result.profile))
+        self.mean_heading.append(result.profile.mean_heading)
+
+        if result.track is not None:
+            self.track_time.append(result.D.time)
+            for k in TRACK_VARS:
+                self.track[k].append(result.track[k])
 
         if self.include_glider_vars:
             for k, v in GLIDER_VARS.items():
@@ -232,9 +255,16 @@ class MissionResults:
             for k, v in GLIDER_VARS.items():
                 ad2cp_variable_mapping[v.var_meta_name] = np.hstack(self.glider[k])
 
+        ad2cp_variable_mapping["inverse_profile_mean_heading"] = np.hstack(self.mean_heading)
+
         if self.timeseries["time"]:
             for k, v in TIMESERIES_VARS.items():
                 ad2cp_variable_mapping[v] = np.hstack(self.timeseries[k])
+
+        if self.track_time:
+            ad2cp_variable_mapping["inverse_time"] = np.hstack(self.track_time)
+            for k, v in TRACK_VARS.items():
+                ad2cp_variable_mapping[v] = np.hstack(self.track[k])
 
         if self.kind == "raw":
             var_meta = raw_var_meta(var_meta)
@@ -368,7 +398,7 @@ def clean_and_invert(
     """Cleans the ADCP data and runs the inverse - the processing the realtime and raw data share.
 
     Args:
-        kind: realtime or raw, for the messages; raw also makes the near-glider time series.
+        kind: realtime or raw, for the messages.
         adcp: The ADCP data, in the instrument frame (realtime) or Earth frame (raw); cleaned in place.
         glider: The dive's glider data.
         gps: The dive's GPS data.
@@ -390,8 +420,8 @@ def clean_and_invert(
     if not ADCP.enough_for_inverse(adcp):
         return None
 
-    # From the cleaned data, before the inverse
-    timeseries = ADCPRaw.near_glider_timeseries(adcp) if kind == "raw" else None
+    # From the cleaned data, before the inverse (realtime too since ad2cp_matlab 2026b)
+    timeseries = ADCPRaw.near_glider_timeseries(adcp)
 
     try:
         D, profile, _, inverse_tmp = ADCP.Inverse(adcp, gps, glider, weights, param, {} if save_details else None)
@@ -399,9 +429,8 @@ def clean_and_invert(
         DEBUG_PDB_F()
         log_error(f"Problem performing the {kind} inverse calculation", "exc")
         return None
-    if timeseries is not None:
-        ADCPRaw.add_speed_ttw(timeseries, D)
-    return DiveResult(adcp, D, profile, inverse_tmp, timeseries)
+    ADCPRaw.add_speed_ttw(timeseries, D)
+    return DiveResult(adcp, D, profile, inverse_tmp, timeseries, ADCP.track_over_ground(D, glider, gps))
 
 
 def process_realtime(

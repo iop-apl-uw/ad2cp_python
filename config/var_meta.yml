@@ -182,7 +182,7 @@ ad2cp_lonlat_time:
   nc_dimensions: ['ad2cp_lonlat_point']
   nc_attribs:
     FillValue: -999
-    description: Date in seconds for each observation
+    description: Date in seconds for each ad2cp_longitude/ad2cp_latitude (the inverse's time grid)
     #comments: Output of ad2cp inverse processing of realtime data
     #standard_name: ocean speed
     units: seconds since 1970-1-1 00:00:00
@@ -195,7 +195,7 @@ ad2cp_longitude:
   nc_dimensions: ['ad2cp_lonlat_point']
   nc_attribs:
     FillValue: -999
-    description: longitude of every sample point, from the ADCP inverse solution when underwater
+    description: longitude of the glider on the inverse's time grid, from the inverse solution's track over ground (ad2cp_matlab 2026b) from the last GPS fix before the dive
     units: degrees_east
     standard_name: longitude
     long_name: estimate longitude
@@ -203,14 +203,14 @@ ad2cp_longitude:
     axis: X
     valid_min: -180.0
     valid_max: 180.0
-  nc_type: f
-  decimal_pts: 4
+  nc_type: d
+  decimal_pts: 6
 ad2cp_latitude:
   nc_varname: ad2cp_latitude
   nc_dimensions: ['ad2cp_lonlat_point']
   nc_attribs:
     FillValue: -999
-    description: latitude of every sample point, from the ADCP inverse solution when underwater
+    description: latitude of the glider on the inverse's time grid, from the inverse solution's track over ground (ad2cp_matlab 2026b) from the last GPS fix before the dive
     standard_name: latitude
     long_name: estimated latitude
     units: degrees_north
@@ -218,8 +218,8 @@ ad2cp_latitude:
     axis: Y
     valid_min: -90.0
     valid_max: 90.0
-  nc_type: f
-  decimal_pts: 4
+  nc_type: d
+  decimal_pts: 6
 
 #
 # Profile related
@@ -331,7 +331,7 @@ timeseries_time:
   nc_attribs:
     FillValue: -999
     description: Time of each raw ADCP ensemble (after cleaning)
-    comments: Near-glider time series from ad2cp processing of raw data
+    comments: Near-glider time series from ad2cp processing of realtime data
     units: seconds since 1970-1-1 00:00:00
     standard_name: time
     coverage_content_type: coordinate
@@ -344,7 +344,7 @@ timeseries_velocity_x:
   nc_attribs:
     FillValue: -999
     description: Velocity along the ADCP's X axis (fixed to the glider), mean of the two bins nearest the glider
-    comments: Near-glider time series from ad2cp processing of raw data
+    comments: Near-glider time series from ad2cp processing of realtime data
     units: m s-1
     coverage_content_type: physicalMeasurement
   nc_type: f
@@ -356,7 +356,7 @@ timeseries_velocity_y:
   nc_attribs:
     FillValue: -999
     description: Velocity along the ADCP's Y axis (fixed to the glider), mean of the two bins nearest the glider
-    comments: Near-glider time series from ad2cp processing of raw data
+    comments: Near-glider time series from ad2cp processing of realtime data
     units: m s-1
     coverage_content_type: physicalMeasurement
   nc_type: f
@@ -368,7 +368,7 @@ timeseries_velocity_z:
   nc_attribs:
     FillValue: -999
     description: Velocity along the ADCP's Z axis (fixed to the glider), mean of the two bins nearest the glider
-    comments: Near-glider time series from ad2cp processing of raw data
+    comments: Near-glider time series from ad2cp processing of realtime data
     units: m s-1
     coverage_content_type: physicalMeasurement
   nc_type: f
@@ -380,7 +380,7 @@ timeseries_speed_ttw:
   nc_attribs:
     FillValue: -999
     description: Glider speed through the water from the inverse solution, at the time of each ensemble
-    comments: Near-glider time series from ad2cp processing of raw data
+    comments: Near-glider time series from ad2cp processing of realtime data
     units: m s-1
     coverage_content_type: modelResult
   nc_type: f
@@ -894,3 +894,240 @@ W_MODEL_bottom:
     units: bool
   nc_type: i
   decimal_pts: -1
+
+#
+# ad2cp_matlab 2026b - profiles of the measurements in the glider's frame, and the track over ground
+#
+inverse_profile_amplitude:
+  nc_varname: ad2cp_inv_profile_amplitude
+  nc_dimensions: ['ad2cp_inv_profile_point', 'ad2cp_inv_profile']
+  nc_attribs:
+    FillValue: -999
+    description: Acoustic amplitude, averaged over the beams and binned at each measurement's depth (NaN for realtime data, which has none)
+    comments: Output of ad2cp inverse processing of realtime data
+    units: dB
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 1
+inverse_profile_shear_x:
+  nc_varname: ad2cp_inv_profile_shear_x
+  nc_dimensions: ['ad2cp_inv_profile_point', 'ad2cp_inv_profile']
+  nc_attribs:
+    FillValue: -999
+    description: Shear of the measured horizontal velocity along the glider's heading - the slope of a linear fit over bins 2-8 of each ensemble, binned at the glider's depth
+    comments: Output of ad2cp inverse processing of realtime data
+    units: s-1
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 5
+inverse_profile_shear_y:
+  nc_varname: ad2cp_inv_profile_shear_y
+  nc_dimensions: ['ad2cp_inv_profile_point', 'ad2cp_inv_profile']
+  nc_attribs:
+    FillValue: -999
+    description: Shear of the measured horizontal velocity across the glider's heading (to port) - the slope of a linear fit over bins 2-8 of each ensemble, binned at the glider's depth
+    comments: Output of ad2cp inverse processing of realtime data
+    units: s-1
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 5
+inverse_profile_shear_z:
+  nc_varname: ad2cp_inv_profile_shear_z
+  nc_dimensions: ['ad2cp_inv_profile_point', 'ad2cp_inv_profile']
+  nc_attribs:
+    FillValue: -999
+    description: Shear of the measured vertical velocity - the slope of a linear fit over bins 2-8 of each ensemble, binned at the glider's depth
+    comments: Output of ad2cp inverse processing of realtime data
+    units: s-1
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 5
+inverse_profile_near_velocity_x:
+  nc_varname: ad2cp_inv_profile_uh_x
+  nc_dimensions: ['ad2cp_inv_profile_point', 'ad2cp_inv_profile']
+  nc_attribs:
+    FillValue: -999
+    description: Measured horizontal velocity along the glider's heading, mean of bins 2-3, binned at their depth
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m s-1
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 3
+inverse_profile_near_velocity_y:
+  nc_varname: ad2cp_inv_profile_uh_y
+  nc_dimensions: ['ad2cp_inv_profile_point', 'ad2cp_inv_profile']
+  nc_attribs:
+    FillValue: -999
+    description: Measured horizontal velocity across the glider's heading (to port), mean of bins 2-3, binned at their depth
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m s-1
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 3
+inverse_profile_near_velocity_vertical:
+  nc_varname: ad2cp_inv_profile_w
+  nc_dimensions: ['ad2cp_inv_profile_point', 'ad2cp_inv_profile']
+  nc_attribs:
+    FillValue: -999
+    description: Measured vertical velocity, mean of bins 2-3, binned at their depth
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m s-1
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 3
+inverse_profile_pitch:
+  nc_varname: ad2cp_inv_profile_pitch
+  nc_dimensions: ['ad2cp_inv_profile_point', 'ad2cp_inv_profile']
+  nc_attribs:
+    FillValue: -999
+    description: Pitch of the glider, binned at its depth
+    comments: Output of ad2cp inverse processing of realtime data
+    units: degrees
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 2
+inverse_profile_mean_heading:
+  nc_varname: ad2cp_inv_profile_mean_heading
+  nc_dimensions: ['ad2cp_inv_profile',]
+  nc_attribs:
+    FillValue: -999
+    description: Mean heading of the glider over the profile (dive or climb)
+    comments: Output of ad2cp inverse processing of realtime data
+    units: degrees
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 1
+inverse_track_latitude_solution:
+  nc_varname: ad2cp_inv_glider_latitude
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Latitude of the glider from the inverse solution's track over ground, from the last GPS fix before the dive
+    comments: Output of ad2cp inverse processing of realtime data
+    units: degrees_north
+    standard_name: latitude
+    coverage_content_type: physicalMeasurement
+  nc_type: d
+  decimal_pts: 6
+inverse_track_longitude_solution:
+  nc_varname: ad2cp_inv_glider_longitude
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Longitude of the glider from the inverse solution's track over ground, from the last GPS fix before the dive
+    comments: Output of ad2cp inverse processing of realtime data
+    units: degrees_east
+    standard_name: longitude
+    coverage_content_type: physicalMeasurement
+  nc_type: d
+  decimal_pts: 6
+inverse_track_latitude_model:
+  nc_varname: ad2cp_inv_glider_latitude_model
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Latitude of the glider from the flight model's track over ground (with its depth-averaged current)
+    comments: Output of ad2cp inverse processing of realtime data
+    units: degrees_north
+    coverage_content_type: physicalMeasurement
+  nc_type: d
+  decimal_pts: 6
+inverse_track_longitude_model:
+  nc_varname: ad2cp_inv_glider_longitude_model
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Longitude of the glider from the flight model's track over ground (with its depth-averaged current)
+    comments: Output of ad2cp inverse processing of realtime data
+    units: degrees_east
+    coverage_content_type: physicalMeasurement
+  nc_type: d
+  decimal_pts: 6
+inverse_track_x_total_solution:
+  nc_varname: ad2cp_inv_glider_x_total
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Eastward distance over ground from the last GPS fix before the dive, inverse solution
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 2
+inverse_track_y_total_solution:
+  nc_varname: ad2cp_inv_glider_y_total
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Northward distance over ground from the last GPS fix before the dive, inverse solution
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 2
+inverse_track_x_ttw_solution:
+  nc_varname: ad2cp_inv_glider_x_ttw
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Eastward distance through the water from the last GPS fix before the dive, inverse solution
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 2
+inverse_track_y_ttw_solution:
+  nc_varname: ad2cp_inv_glider_y_ttw
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Northward distance through the water from the last GPS fix before the dive, inverse solution
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 2
+inverse_track_x_total_model:
+  nc_varname: ad2cp_inv_glider_x_total_model
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Eastward distance over ground from the last GPS fix before the dive, flight model with its depth-averaged current
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 2
+inverse_track_y_total_model:
+  nc_varname: ad2cp_inv_glider_y_total_model
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Northward distance over ground from the last GPS fix before the dive, flight model with its depth-averaged current
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 2
+inverse_track_x_ttw_model:
+  nc_varname: ad2cp_inv_glider_x_ttw_model
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Eastward distance through the water from the last GPS fix before the dive, flight model
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 2
+inverse_track_y_ttw_model:
+  nc_varname: ad2cp_inv_glider_y_ttw_model
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Northward distance through the water from the last GPS fix before the dive, flight model
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 2
