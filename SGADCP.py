@@ -48,6 +48,7 @@ import numpy.typing as npt
 import ADCP
 import ADCPConfig
 import ADCPFiles
+import ADCPMissionVars
 import ADCPOpts
 import ADCPRaw
 import ADCPRealtime
@@ -67,33 +68,6 @@ def DEBUG_PDB_F() -> None:
 
 var_t = collections.namedtuple("var_t", ("accessor", "var_meta_name"))
 
-# The inverse's profile variables; U + iV: the real part is east, the imaginary north
-PROFILE_VARS = {
-    "time": var_t(lambda x: x.time, "inverse_profile_time"),
-    "uocn": var_t(lambda x: x.UVocn.real, "inverse_profile_velocity_east"),
-    "vocn": var_t(lambda x: x.UVocn.imag, "inverse_profile_velocity_north"),
-    "wocn": var_t(lambda x: x.Wocn, "inverse_profile_velocity_vertical"),
-    "uttw_solution": var_t(lambda x: x.UVttw_solution.real, "inverse_profile_glider_velocity_east"),
-    "vttw_solution": var_t(lambda x: x.UVttw_solution.imag, "inverse_profile_glider_velocity_north"),
-    "wttw_solution": var_t(lambda x: x.Wttw_solution, "inverse_profile_glider_velocity_vertical"),
-    "uttw_model": var_t(lambda x: x.UVttw_model.real, "inverse_profile_model_velocity_east"),
-    "vttw_model": var_t(lambda x: x.UVttw_model.imag, "inverse_profile_model_velocity_north"),
-    "wttw_model": var_t(lambda x: x.Wttw_model, "inverse_profile_model_velocity_vertical"),
-    "uverr": var_t(lambda x: x.UVerr, "inverse_profile_velocity_error"),
-    # ad2cp_matlab 2026b
-    "A": var_t(lambda x: x.A, "inverse_profile_amplitude"),
-    "SH_x": var_t(lambda x: x.SH_x, "inverse_profile_shear_x"),
-    "SH_y": var_t(lambda x: x.SH_y, "inverse_profile_shear_y"),
-    "SH_z": var_t(lambda x: x.SH_z, "inverse_profile_shear_z"),
-    "UH_x": var_t(lambda x: x.UH_x, "inverse_profile_near_velocity_x"),
-    "UH_y": var_t(lambda x: x.UH_y, "inverse_profile_near_velocity_y"),
-    "W": var_t(lambda x: x.W, "inverse_profile_near_velocity_vertical"),
-    "pitch": var_t(lambda x: x.pitch, "inverse_profile_pitch"),
-}
-
-# The dive's track over ground (2026b), on the inverse's time grid: ADCPFiles.TrackOverGround field -> var_meta name
-TRACK_VARS = {f.name: f"inverse_track_{f.name}" for f in dataclasses.fields(ADCPFiles.TrackOverGround)}
-
 # The glider's CTD data, with --include_glider_vars
 GLIDER_VARS = {
     "ctd_time": var_t(lambda x: x.ctd_time, "glider_ctd_time"),
@@ -102,15 +76,6 @@ GLIDER_VARS = {
     "salinity": var_t(lambda x: x.salinity, "glider_salinity"),
     "longitude": var_t(lambda x: x.longitude, "glider_longitude"),
     "latitude": var_t(lambda x: x.latitude, "glider_latitude"),
-}
-
-# The near-glider time series, realtime and raw (ADCPRaw.NearGliderTimeseries field: var_meta name)
-TIMESERIES_VARS = {
-    "time": "timeseries_time",
-    "Ux": "timeseries_velocity_x",
-    "Uy": "timeseries_velocity_y",
-    "Uz": "timeseries_velocity_z",
-    "speed_ttw_solution": "timeseries_speed_ttw",
 }
 
 # Global attributes copied from the dive netCDF files
@@ -151,15 +116,11 @@ class MissionResults:
     latitude: list[float] = field(default_factory=list)
     temperature: list[npt.NDArray[np.float64]] = field(default_factory=list)
     salinity: list[npt.NDArray[np.float64]] = field(default_factory=list)
-    profiles: dict[str, list[npt.NDArray[np.float64]]] = field(default_factory=lambda: {k: [] for k in PROFILE_VARS})
     glider: dict[str, list[npt.NDArray[np.float64]]] = field(default_factory=lambda: {k: [] for k in GLIDER_VARS})
-    timeseries: dict[str, list[npt.NDArray[np.float64]]] = field(
-        default_factory=lambda: {k: [] for k in TIMESERIES_VARS}
+    # The inverse's outputs (ADCPMissionVars.MISSION_VARS), dive by dive
+    inverse: dict[str, list[npt.NDArray[Any]]] = field(
+        default_factory=lambda: {k: [] for k in ADCPMissionVars.MISSION_VARS}
     )
-    mean_heading: list[npt.NDArray[np.float64]] = field(default_factory=list)
-    # The inverse's time grid and the track over ground on it
-    track_time: list[npt.NDArray[np.float64]] = field(default_factory=list)
-    track: dict[str, list[npt.NDArray[np.float64]]] = field(default_factory=lambda: {k: [] for k in TRACK_VARS})
     lon_min: float = 180.0
     lon_max: float = -180.0
     lat_min: float = 90.0
@@ -190,22 +151,12 @@ class MissionResults:
             self.temperature.append(ADCPUtils.bindata(glider.ctd_depth[cast], glider.temperature[cast], depth_grid)[0])
             self.salinity.append(ADCPUtils.bindata(glider.ctd_depth[cast], glider.salinity[cast], depth_grid)[0])
 
-        for k, v in PROFILE_VARS.items():
-            self.profiles[k].append(v.accessor(result.profile))
-        self.mean_heading.append(result.profile.mean_heading)
-
-        if result.track is not None:
-            self.track_time.append(result.D.time)
-            for k in TRACK_VARS:
-                self.track[k].append(result.track[k])
+        for k, v in ADCPMissionVars.dive_vars(result.D, result.profile, result.track, result.timeseries).items():
+            self.inverse[k].append(v)
 
         if self.include_glider_vars:
             for k, v in GLIDER_VARS.items():
                 self.glider[k].append(v.accessor(glider))
-
-        if result.timeseries is not None:
-            for k in TIMESERIES_VARS:
-                self.timeseries[k].append(result.timeseries[k])
 
     def write(
         self,
@@ -235,7 +186,10 @@ class MissionResults:
             return 1
 
         # Trim the profiles to the deepest observation
-        profile_arrs = {k: np.hstack(v) for k, v in self.profiles.items()}
+        inverse = {k: np.hstack(v) for k, v in self.inverse.items() if v}
+        profile_arrs = {
+            k: v for k, v in inverse.items() if ADCPMissionVars.MISSION_VARS[k].kind == ADCPMissionVars.Kind.PROFILE
+        }
         non_nans = [np.logical_not(np.isnan(v)) for v in profile_arrs.values()]
         deepest_i = max(np.nonzero(np.logical_or.reduce(non_nans))[0]) + 1
 
@@ -245,8 +199,8 @@ class MissionResults:
             "inverse_profile_longitude": np.hstack(self.longitude),
             "inverse_profile_latitude": np.hstack(self.latitude),
         }
-        for k, v in PROFILE_VARS.items():
-            ad2cp_variable_mapping[v.var_meta_name] = profile_arrs[k][:deepest_i, :]
+        for k, v in inverse.items():
+            ad2cp_variable_mapping[k] = v[:deepest_i, :] if k in profile_arrs else v
 
         ad2cp_variable_mapping["profile_temperature"] = np.vstack(self.temperature).T[:deepest_i, :]
         ad2cp_variable_mapping["profile_salinity"] = np.vstack(self.salinity).T[:deepest_i, :]
@@ -254,17 +208,6 @@ class MissionResults:
         if self.include_glider_vars:
             for k, v in GLIDER_VARS.items():
                 ad2cp_variable_mapping[v.var_meta_name] = np.hstack(self.glider[k])
-
-        ad2cp_variable_mapping["inverse_profile_mean_heading"] = np.hstack(self.mean_heading)
-
-        if self.timeseries["time"]:
-            for k, v in TIMESERIES_VARS.items():
-                ad2cp_variable_mapping[v] = np.hstack(self.timeseries[k])
-
-        if self.track_time:
-            ad2cp_variable_mapping["inverse_time"] = np.hstack(self.track_time)
-            for k, v in TRACK_VARS.items():
-                ad2cp_variable_mapping[v] = np.hstack(self.track[k])
 
         if self.kind == "raw":
             var_meta = raw_var_meta(var_meta)

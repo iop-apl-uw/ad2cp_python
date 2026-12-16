@@ -94,6 +94,8 @@ time series of the velocities nearest the glider and the glider's speed through 
 profiles of the measurements in the glider's frame - shear, near-glider velocity, pitch, amplitude (raw data only)
 and mean heading (`ad2cp_inv_profile_*`) - and each dive's track over ground from the last GPS fix before it
 (`ad2cp_inv_glider_latitude`/`_longitude`, `_x_total`, ... on `ad2cp_inv_glider_time`).
+The basestation's realtime mission file (`<mission>_adcp_profile_timeseries.nc`, from BaseADCP and
+BaseADCPMission) carries the same variables as `<mission>-adcp-realtime.nc`.
 
 The standalone driver for plotting is `SGADCPPlot.py`.  Run 
 

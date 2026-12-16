@@ -30,7 +30,6 @@
 """Basestation extension for per-dive ADCP post-processing."""
 
 import argparse
-import dataclasses
 import pathlib
 import pdb
 import shutil
@@ -54,6 +53,7 @@ from NcVarMeta import NcVarMeta
 import ADCP
 import ADCPConfig
 import ADCPFiles
+import ADCPMissionVars
 import ADCPRaw
 import ADCPRealtime
 import ADCPUtils
@@ -554,49 +554,11 @@ def main(
         # This table drives the output in the netcdf file.  Keys here, are the keys in the
         # var_meta dict loaded in from yml
         ad2cp_variable_mapping = {
-            # Glider time variables
-            # Time for each solution
-            "inverse_time": D.time,
-            # Depth of glider
-            "inverse_depth": D.Z0,
-            # Inverse solution of horizontal ocean velocity at the location of the glider.
-            "inverse_ocean_velocity_north": D.UVocn_solution.imag,
-            "inverse_ocean_velocity_east": D.UVocn_solution.real,
-            # Inverse solution of the total glider velocity (throught the water + ocean drift)
-            # "inverse_glider_total_velocity_north": D.UVveh_solution.imag,
-            # "inverse_glider_total_velocity_east": D.UVveh_solution.real,
-            # Inverse solution of horizontal glider velocity through the water
-            "inverse_glider_velocity_north": D.UVttw_solution.imag,
-            "inverse_glider_velocity_east": D.UVttw_solution.real,
-            # Inverse solution of vertical glider velocity at the location of the glider
-            "inverse_ocean_velocity_vertical": D.Wocn_solution,
-            # Inverse solution of vertical ocean velocity at the location of the glider
-            "inverse_glider_velocity_vertical": D.Wttw_solution,
-            # ADCP profile variables
+            # The depth grid of the profiles (the mission file has its own)
             "inverse_profile_depth": profile.z,
-            "inverse_profile_velocity_north": profile.UVocn.imag,
-            "inverse_profile_velocity_east": profile.UVocn.real,
-            "inverse_profile_velocity_vertical": profile.Wocn,
-            # ad2cp_matlab 2026b: profiles of the measurements in the glider's frame
-            "inverse_profile_amplitude": profile.A,
-            "inverse_profile_shear_x": profile.SH_x,
-            "inverse_profile_shear_y": profile.SH_y,
-            "inverse_profile_shear_z": profile.SH_z,
-            "inverse_profile_near_velocity_x": profile.UH_x,
-            "inverse_profile_near_velocity_y": profile.UH_y,
-            "inverse_profile_near_velocity_vertical": profile.W,
-            "inverse_profile_pitch": profile.pitch,
-            "inverse_profile_mean_heading": profile.mean_heading,
-            # The near-glider time series
-            "timeseries_time": timeseries.time,
-            "timeseries_velocity_x": timeseries.Ux,
-            "timeseries_velocity_y": timeseries.Uy,
-            "timeseries_velocity_z": timeseries.Uz,
-            "timeseries_speed_ttw": timeseries.speed_ttw_solution,
+            # The inverse's outputs, as SGADCP's mission files carry them
+            **ADCPMissionVars.dive_vars(D, profile, track, timeseries),
         }
-        # The track over ground, on the inverse's time grid (inverse_time)
-        for f in dataclasses.fields(ADCPFiles.TrackOverGround):
-            ad2cp_variable_mapping[f"inverse_track_{f.name}"] = track[f.name]
 
         if base_opts.adcp_include_frame_vel:
             # ADCP velocities in glider frame coordinates

@@ -79,7 +79,16 @@ def test_extension(caplog: pytest.LogCaptureFixture, tmp_path: pathlib.Path):
 
     # ad2cp_matlab 2026b: the new profiles, the realtime time series and the track over ground; the updated
     # lat/lon (on by default) is the inverse solution's track
-    for v in ("ad2cp_inv_profile_shear_x", "ad2cp_inv_profile_uh_x", "ad2cp_inv_profile_mean_heading"):
+    for v in (
+        "ad2cp_inv_profile_shear_x",
+        "ad2cp_inv_profile_uh_x",
+        "ad2cp_inv_profile_mean_heading",
+        # As SGADCP's mission files have them
+        "ad2cp_inv_profile_time",
+        "ad2cp_inv_profile_uttw_solution",
+        "ad2cp_inv_profile_wttw_model",
+        "ad2cp_inv_profile_uverr",
+    ):
         assert v in dsi.variables
     assert dsi["ad2cp_timeseries_ux"].size > 0
     np.testing.assert_array_equal(dsi["ad2cp_latitude"].values, dsi["ad2cp_inv_glider_latitude"].values)

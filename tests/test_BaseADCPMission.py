@@ -28,7 +28,9 @@
 ## OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 import pathlib
+import shutil
 
+import netCDF4
 import numpy as np
 import pytest
 import testutils
@@ -81,3 +83,66 @@ def test_extension(caplog: pytest.LogCaptureFixture, tmp_path: pathlib.Path):
     assert np.isnan(dsi["ad2cp_inv_profile_shear_x"].values).all()
     assert dsi["ad2cp_inv_glider_latitude"].shape == dsi["ad2cp_inv_glider_time"].shape
     assert "ad2cp_timeseries_ux" not in dsi.variables
+    assert np.isnan(dsi["ad2cp_inv_profile_uverr"].values).all()
+    # The fixture's dive files predate BaseADCP recording the processing settings: none in the mission file
+    assert "without the processing settings" in caplog.text
+    assert "ad2cp_weight_W_DAC" not in dsi.variables
+
+
+def _processed_mission(tmp_path: pathlib.Path) -> pathlib.Path:
+    """The sg171 fixture with its dive files reprocessed by BaseADCP, which records the processing settings."""
+    BaseADCP = pytest.importorskip("BaseADCP", reason="Not installed under basestation3")
+    mission_dir = tmp_path / "mission_dir"
+    shutil.copytree("testdata/sg171_EKAMSAT_Apr24_with_adcp", mission_dir)
+    assert BaseADCP.main(["--verbose", "--mission_dir", str(mission_dir)]) == 0
+    return mission_dir
+
+
+def _logged(caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> str:
+    captured = capsys.readouterr()
+    return caplog.text + captured.out + captured.err
+
+
+def test_mission_file_records_the_latest_dives_settings_and_warns_of_others(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+):
+    BaseADCPMission = pytest.importorskip("BaseADCPMission", reason="Not installed under basestation3")
+    mission_dir = _processed_mission(tmp_path)
+    with netCDF4.Dataset(mission_dir / "p1710100.nc", "r+") as ds:
+        ds.variables["ad2cp_weight_W_DAC"][...] = 7.0
+
+    assert BaseADCPMission.main(["--mission_dir", str(mission_dir)]) == 0
+
+    logged = _logged(caplog, capsys)
+    assert "Dives [100] were processed with different settings (W_DAC) than dive 109" in logged
+    with (
+        xr.open_dataset(mission_dir / "sg171_EKAMSAT_2024_adcp_profile_timeseries.nc") as dsi,
+        xr.open_dataset(mission_dir / "p1710109.nc") as last,
+    ):
+        assert dsi["ad2cp_weight_W_DAC"].item() == 5.0
+        for v in ("ad2cp_param_dz", "ad2cp_param_index_bins", "ad2cp_param_VEHICLE_MODEL", "ad2cp_param_time_limits"):
+            np.testing.assert_array_equal(dsi[v].values, last[v].values)
+
+
+def test_dive_file_without_settings_is_kept(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+):
+    BaseADCPMission = pytest.importorskip("BaseADCPMission", reason="Not installed under basestation3")
+    mission_dir = _processed_mission(tmp_path)
+    ncf = mission_dir / "p1710109.nc"
+    with xr.open_dataset(ncf, decode_times=False, mask_and_scale=False) as ds:
+        trimmed = ds.drop_vars("ad2cp_weight_W_DAC").load()
+    trimmed.to_netcdf(ncf)
+
+    assert BaseADCPMission.main(["--verbose", "--mission_dir", str(mission_dir)]) == 0
+
+    assert "without the processing settings (ad2cp_param_*/ad2cp_weight_*): dives [109]" in _logged(caplog, capsys)
+    with xr.open_dataset(mission_dir / "sg171_EKAMSAT_2024_adcp_profile_timeseries.nc") as dsi:
+        assert 109 in dsi["ad2cp_inv_profile_dive"].values
+        assert dsi["ad2cp_weight_W_DAC"].item() == 5.0  # dive 108's, the latest that has them
+
+
+def test_latest_settings_without_any_or_with_bad_ones():
+    BaseADCPMission = pytest.importorskip("BaseADCPMission", reason="Not installed under basestation3")
+    assert BaseADCPMission.latest_settings({}) == (None, None)
+    assert BaseADCPMission.latest_settings({1: {"dz": "not a number"}}) == (None, None)

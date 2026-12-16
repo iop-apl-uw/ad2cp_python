@@ -39,6 +39,7 @@ import traceback
 import uuid
 from typing import Any
 
+import netCDF4
 import numpy as np
 
 # This needs to be imported before the ADCP files to make sure the Logging infrastructure for the basestation
@@ -53,7 +54,7 @@ import Utils2
 from BaseLog import BaseLogger, log_debug, log_error, log_info, log_warning
 
 import ADCPConfig
-import ADCPFiles
+import ADCPMissionVars
 import ADCPUtils
 
 DEBUG_PDB = False
@@ -130,6 +131,77 @@ def load_additional_arguments() -> tuple[list[str], dict[str, str], dict[str, Ba
             ),
         },
     )
+
+
+# Set by the processing for each dive (its GPS window), not a setting: left out of the comparison between dives
+PER_DIVE_PARAMS = ("time_limits",)
+
+
+def read_settings(ds: netCDF4.Dataset, var_meta: dict[str, ADCPConfig.NCVarMeta]) -> dict[str, Any] | None:
+    """Reads the processing settings (params and weights) BaseADCP recorded in a dive file.
+
+    Args:
+        ds: The open dive netCDF file.
+        var_meta: Variable metadata (the settings' netCDF names).
+
+    Returns:
+        Setting name -> value (``Params`` fields, then ``Weights``), or None when the file lacks any of them.
+    """
+    settings: dict[str, Any] = {}
+    for cls in (ADCPConfig.Params, ADCPConfig.Weights):
+        for f in dataclasses.fields(cls):
+            nc_name = var_meta[f.name].nc_varname
+            if nc_name not in ds.variables:
+                return None
+            value = ds.variables[nc_name][:]
+            if var_meta[f.name].nc_type == "c":
+                settings[f.name] = b"".join(value.compressed()).decode()
+            elif np.ndim(value) == 0:
+                settings[f.name] = value.item()
+            else:
+                settings[f.name] = np.asarray(value.filled(np.nan) if np.ma.isMaskedArray(value) else value)
+    return settings
+
+
+def latest_settings(
+    dive_settings: dict[int, dict[str, Any]],
+) -> tuple[ADCPConfig.Params, ADCPConfig.Weights] | tuple[None, None]:
+    """The latest dive's processing settings, for the mission file; warns when other dives' differ.
+
+    Args:
+        dive_settings: Each dive's settings, from ``read_settings``.
+
+    Returns:
+        The latest dive's params and weights, or (None, None) when no dive recorded them or they don't validate.
+    """
+    if not dive_settings:
+        return None, None
+    latest = max(dive_settings)
+    newest = dive_settings[latest]
+
+    def same(a: Any, b: Any) -> bool:  # noqa: ANN401 -- a setting: str, number or array
+        return bool(np.array_equal(np.asarray(a), np.asarray(b)))
+
+    differ: dict[int, list[str]] = {}
+    for dive, settings in sorted(dive_settings.items()):
+        names = [k for k, v in settings.items() if k not in PER_DIVE_PARAMS and not same(v, newest[k])]
+        if names:
+            differ[dive] = names
+    if differ:
+        names = sorted({n for v in differ.values() for n in v})
+        log_warning(
+            f"Dives {sorted(differ)} were processed with different settings ({', '.join(names)}) than dive {latest};"
+            f" the mission file records dive {latest}'s - reprocess the others to make them match"
+        )
+
+    param_names = {f.name for f in dataclasses.fields(ADCPConfig.Params)}
+    try:
+        params = ADCPConfig.Params(**{k: v for k, v in newest.items() if k in param_names})
+        weights = ADCPConfig.Weights(**{k: v for k, v in newest.items() if k not in param_names})
+    except Exception:
+        log_error(f"Dive {latest}'s recorded settings don't validate - left out of the mission file", "exc")
+        return None, None
+    return params, weights
 
 
 def main(
@@ -214,44 +286,15 @@ def main(
     ]
     copy_ncattrs = {}
 
-    # Note: the weights and params are not collected for adding back into the timeseries file.
-    # If that feature is ever desired, then here is the place to add in those variables.
-    # Some additional machinery would need to be added to ADCPUtils.CreateNCVar to handle a
-    # different dimension definition
-    mission_vars = {
-        "inverse_ocean_velocity_north": False,
-        "inverse_ocean_velocity_east": False,
-        "inverse_ocean_velocity_vertical": False,
-        "inverse_glider_velocity_north": False,
-        "inverse_glider_velocity_east": False,
-        "inverse_glider_velocity_vertical": False,
-        "inverse_time": False,
-        "inverse_depth": False,
-        "inverse_profile_velocity_north": True,
-        "inverse_profile_velocity_east": True,
-        "inverse_profile_velocity_vertical": True,
-    }
-    # Added with ad2cp_matlab 2026b: dive files from before it lack them, and get NaNs of the right shape rather
-    # than losing the dive. "profile": depth x (down, up); "per_profile": one per cast; "glider": one per
-    # inverse_time; "timeseries": one per ensemble (nothing when absent).
-    optional_vars = {
-        "inverse_profile_amplitude": "profile",
-        "inverse_profile_shear_x": "profile",
-        "inverse_profile_shear_y": "profile",
-        "inverse_profile_shear_z": "profile",
-        "inverse_profile_near_velocity_x": "profile",
-        "inverse_profile_near_velocity_y": "profile",
-        "inverse_profile_near_velocity_vertical": "profile",
-        "inverse_profile_pitch": "profile",
-        "inverse_profile_mean_heading": "per_profile",
-        **{f"inverse_track_{f.name}": "glider" for f in dataclasses.fields(ADCPFiles.TrackOverGround)},
-        "timeseries_time": "timeseries",
-        "timeseries_velocity_x": "timeseries",
-        "timeseries_velocity_y": "timeseries",
-        "timeseries_velocity_z": "timeseries",
-        "timeseries_speed_ttw": "timeseries",
-    }
+    # The inverse's outputs, as SGADCP's mission files carry them (ADCPMissionVars). Those added since the first
+    # dive files (ad2cp_matlab 2026b, the mission-file parity) are optional: a dive file from before them gets NaNs
+    # of the right shape rather than losing its dive. The rest are required.
+    mission_vars = {k: v.kind for k, v in ADCPMissionVars.MISSION_VARS.items() if not v.added}
+    optional_vars = {k: v.kind for k, v in ADCPMissionVars.MISSION_VARS.items() if v.added}
     missing_optional: set[str] = set()
+    # The processing settings each dive file records, by dive
+    dive_settings: dict[int, dict[str, Any]] = {}
+    no_settings: list[int] = []
 
     # Extents
     lat_max = -90.0
@@ -301,11 +344,11 @@ def main(
                 vars_tmp[var_name] = ds.variables[nc_name][:].filled(fill_value=np.nan)
                 continue
             missing_optional.add(var_name)
-            if kind == "profile":
+            if kind == ADCPMissionVars.Kind.PROFILE:
                 vars_tmp[var_name] = np.full(np.shape(vars_tmp["inverse_profile_velocity_east"]), np.nan)
-            elif kind == "per_profile":
+            elif kind == ADCPMissionVars.Kind.PER_PROFILE:
                 vars_tmp[var_name] = np.full(2, np.nan)
-            elif kind == "glider":
+            elif kind == ADCPMissionVars.Kind.GLIDER:
                 vars_tmp[var_name] = np.full(np.shape(vars_tmp["inverse_time"]), np.nan)
             else:
                 vars_tmp[var_name] = np.empty(0)
@@ -340,6 +383,12 @@ def main(
         for var_name in vars_tmp:
             mission_accums[var_name].append(vars_tmp[var_name])
 
+        settings = read_settings(ds, var_meta)
+        if settings is None:
+            no_settings.append(int(glider_dive))
+        else:
+            dive_settings[int(glider_dive)] = settings
+
         mission_dive.append(glider_dive)
         mission_dive.append(glider_dive)
 
@@ -372,10 +421,15 @@ def main(
 
     if missing_optional:
         log_info(
-            f"Some dive files predate {', '.join(sorted(missing_optional))} (ad2cp_matlab 2026b) - NaN for those dives;"
+            f"Some dive files predate {', '.join(sorted(missing_optional))} - NaN for those dives;"
             " reprocess them to fill them in"
         )
-    mission_vars |= {v: kind == "profile" for v, kind in optional_vars.items()}
+    mission_vars |= optional_vars
+    mission_vars = {k: kind == ADCPMissionVars.Kind.PROFILE for k, kind in mission_vars.items()}
+
+    if no_settings:
+        log_info(f"Dive files without the processing settings (ad2cp_param_*/ad2cp_weight_*): dives {no_settings}")
+    params, weights = latest_settings(dive_settings)
 
     mission_var_arrs = {}
     non_nans = []
@@ -424,6 +478,15 @@ def main(
         log_error(f"Problem stripping creating variables in {output_filename}", "exc")
         dso.close()
         return 1
+
+    if params is not None and weights is not None:
+        try:
+            ADCPUtils.WriteParamsWeights(dso, weights, params, var_meta)
+        except Exception:
+            DEBUG_PDB_F()
+            log_error(f"Problem creating config variables in {output_filename}", "exc")
+            dso.close()
+            return 1
 
     # Add global attributes
     dso.setncattr("geospatial_lon_min", lon_min)

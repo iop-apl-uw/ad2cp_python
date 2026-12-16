@@ -309,6 +309,9 @@ def _check_2026b_outputs(ds: netCDF4.Dataset) -> None:
     # The track starts at the GPS fix before the dive and stays near it (a dive covers a few km)
     lat0 = ds.variables["ad2cp_inv_profile_latitude"][0]
     assert np.nanmax(np.abs(lat - lat0)) < 0.1
+    # The inverse's solution at the glider, as the basestation's mission file has it
+    for name in ("depth", "uocn", "vocn", "wocn", "uttw", "vttw", "wttw"):
+        assert ds.variables[f"ad2cp_inv_glider_{name}"].shape == (n_points,)
 
 
 def test_main_both_writes_realtime_and_raw_files(tmp_path: pathlib.Path):

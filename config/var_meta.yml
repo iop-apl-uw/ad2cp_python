@@ -619,7 +619,7 @@ dz:
     coverage_content_type: auxiliaryInformation
     units: m
   nc_type: f
-  decimal_pts: 1
+  decimal_pts: -1
 depth_max:
   nc_dimensions: []
   nc_varname: ad2cp_param_depth_max
@@ -629,7 +629,7 @@ depth_max:
     coverage_content_type: auxiliaryInformation
     units: m
   nc_type: f
-  decimal_pts: 1
+  decimal_pts: -1
 sfc_blank:
   nc_dimensions: []
   nc_varname: ad2cp_param_sfc_blank
@@ -639,7 +639,7 @@ sfc_blank:
     coverage_content_type: auxiliaryInformation
     units: m
   nc_type: f
-  decimal_pts: 1
+  decimal_pts: -1
 index_bins:
   nc_dimensions: ['index_bins_dim']
   nc_varname: ad2cp_param_index_bins
@@ -679,7 +679,7 @@ MAX_TILT:
     coverage_content_type: auxiliaryInformation
     units: degrees
   nc_type: f
-  decimal_pts: 1
+  decimal_pts: -1
 WMAX_error:
   nc_dimensions: []
   nc_varname: ad2cp_param_WMAX_error
@@ -689,7 +689,7 @@ WMAX_error:
     coverage_content_type: auxiliaryInformation
     units: m/s
   nc_type: f
-  decimal_pts: 1
+  decimal_pts: -1
 UMAX:
   nc_dimensions: []
   nc_varname: ad2cp_param_UMAX
@@ -699,7 +699,7 @@ UMAX:
     coverage_content_type: auxiliaryInformation
     units: m/s
   nc_type: f
-  decimal_pts: 1
+  decimal_pts: -1
 up_looking:
   nc_dimensions: []
   nc_varname: ad2cp_param_up_looking
@@ -729,7 +729,7 @@ Cmin:
     coverage_content_type: auxiliaryInformation
     units: percent
   nc_type: f
-  decimal_pts: 1
+  decimal_pts: -1
 dheading:
   nc_dimensions: []
   nc_varname: ad2cp_param_dheading
@@ -739,7 +739,7 @@ dheading:
     coverage_content_type: auxiliaryInformation
     units: degrees
   nc_type: f
-  decimal_pts: 1
+  decimal_pts: -1
 dpitch:
   nc_dimensions: []
   nc_varname: ad2cp_param_dpitch
@@ -749,7 +749,7 @@ dpitch:
     coverage_content_type: auxiliaryInformation
     units: degrees
   nc_type: f
-  decimal_pts: 1
+  decimal_pts: -1
 droll:
   nc_dimensions: []
   nc_varname: ad2cp_param_droll
@@ -759,7 +759,7 @@ droll:
     coverage_content_type: auxiliaryInformation
     units: degrees
   nc_type: f
-  decimal_pts: 1
+  decimal_pts: -1
 next_dive_gps:
   nc_dimensions: []
   nc_varname: ad2cp_param_next_dive_gps
@@ -780,7 +780,7 @@ time_limits:
     standard_name: time
     coverage_content_type: physicalMeasurement
   nc_type: d
-  decimal_pts: 2
+  decimal_pts: -1
 #
 # Weights
 #
@@ -793,7 +793,7 @@ W_MEAS:
     coverage_content_type: auxiliaryInformation
     units: scale_factor
   nc_type: f
-  decimal_pts: 2
+  decimal_pts: -1
 OCN_SMOOTH:
   nc_dimensions: []
   nc_varname: ad2cp_weight_OCN_SMOOTH
@@ -803,7 +803,7 @@ OCN_SMOOTH:
     coverage_content_type: auxiliaryInformation
     units: scale_factor
   nc_type: f
-  decimal_pts: 2
+  decimal_pts: -1
 VEH_SMOOTH:
   nc_dimensions: []
   nc_varname: ad2cp_weight_VEH_SMOOTH
@@ -813,7 +813,7 @@ VEH_SMOOTH:
     coverage_content_type: auxiliaryInformation
     units: scale_factor
   nc_type: f
-  decimal_pts: 2
+  decimal_pts: -1
 W_DAC:
   nc_dimensions: []
   nc_varname: ad2cp_weight_W_DAC
@@ -823,7 +823,7 @@ W_DAC:
     coverage_content_type: auxiliaryInformation
     units: scale_factor
   nc_type: f
-  decimal_pts: 2
+  decimal_pts: -1
 W_MODEL:
   nc_dimensions: []
   nc_varname: ad2cp_weight_W_MODEL
@@ -833,7 +833,7 @@ W_MODEL:
     coverage_content_type: auxiliaryInformation
     units: scale_factor
   nc_type: f
-  decimal_pts: 2
+  decimal_pts: -1
 W_MODEL_DAC:
   nc_dimensions: []
   nc_varname: ad2cp_weight_W_MODEL_DAC
@@ -843,7 +843,7 @@ W_MODEL_DAC:
     coverage_content_type: auxiliaryInformation
     units: scale_factor
   nc_type: f
-  decimal_pts: 2
+  decimal_pts: -1
 W_SURFACE:
   nc_dimensions: []
   nc_varname: ad2cp_weight_W_SURFACE
@@ -853,7 +853,7 @@ W_SURFACE:
     coverage_content_type: auxiliaryInformation
     units: scale_factor
   nc_type: f
-  decimal_pts: 2
+  decimal_pts: -1
 W_OCN_DNUP:
   nc_dimensions: []
   nc_varname: ad2cp_weight_W_OCN_DNUP
@@ -863,7 +863,7 @@ W_OCN_DNUP:
     coverage_content_type: auxiliaryInformation
     units: scale_factor
   nc_type: f
-  decimal_pts: 2
+  decimal_pts: -1
 W_deep:
   nc_dimensions: []
   nc_varname: ad2cp_weight_W_deep
@@ -873,7 +873,7 @@ W_deep:
     coverage_content_type: auxiliaryInformation
     units: scale_factor
   nc_type: f
-  decimal_pts: 2
+  decimal_pts: -1
 W_deep_z0:
   nc_dimensions: []
   nc_varname: ad2cp_weight_W_deep_z0
@@ -883,7 +883,7 @@ W_deep_z0:
     coverage_content_type: auxiliaryInformation
     units: m
   nc_type: f
-  decimal_pts: 2
+  decimal_pts: -1
 W_MODEL_bottom:
   nc_dimensions: []
   nc_varname: ad2cp_weight_W_MODEL_bottom

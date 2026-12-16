@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The realtime mission files from the two paths - the basestation's `<mission>_adcp_profile_timeseries.nc`
+  (BaseADCP, then BaseADCPMission) and SGADCP's `<mission>-adcp-realtime.nc` - carry the same variables, with the
+  same values. Every writer takes them from one list (`ADCPMissionVars`), and a test runs both paths and compares
+  the files:
+  - SGADCP's files (realtime and raw) gain the inverse's solution at the glider (`ad2cp_inv_glider_depth`,
+    `_uocn`/`_vocn`/`_wocn`, `_uttw`/`_vttw`/`_wttw`).
+  - BaseADCP's per-dive files and BaseADCPMission's mission file gain the profile time, the through-water
+    solution and model, and the velocity error (`ad2cp_inv_profile_time`, `_uttw/_vttw/_wttw_solution`,
+    `_uttw/_vttw/_wttw_model`, `_uverr`); dive files from before them get NaN.
+  - BaseADCPMission writes the processing settings (`ad2cp_param_*`, `ad2cp_weight_*`): the latest dive's, as
+    each dive file records them, with a warning naming the dives processed with different ones.
+- The recorded processing settings are no longer rounded (`decimal_pts: -1` in var_meta.yml): `WMAX_error`'s
+  default 0.05 was written as 0.0, and settings beyond 1 or 2 decimals lost their precision.
 - Follows ad2cp_matlab 2026b (tag drop-2026b); the MATLAB references are regenerated from it, with a
   `processing` stage (the track over ground) and a glider-frame (XYZ) realtime fixture (sg197 RIOT_Aug26 dive 7):
   - Realtime, Earth-coordinate data: the heading gets the magnetic declination (after the instrument-frame
