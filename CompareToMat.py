@@ -290,6 +290,7 @@ def run_raw(
         return
     result.raw_D, result.raw_profile, _, _ = ADCP.Inverse(adcp, result.gps, result.glider, weights, param, None)
     result.timeseries = ADCPRaw.near_glider_timeseries(result.raw_clean)
+    ADCPRaw.add_speed_ttw(result.timeseries, result.raw_D)
 
 
 def run_realtime(ncf_name: pathlib.Path, param: ADCPConfig.Params, weights: ADCPConfig.Weights) -> PythonDive:
@@ -362,6 +363,7 @@ _D_VARS = (
     "Wttw_solution",
     "Wocn_solution",
 )
+
 
 def _raw(r: PythonDive, stage: str) -> ADCPFiles.ADCPRealtimeData:
     """The loaded or cleaned raw data, for the raw stages' accessors.
@@ -471,9 +473,9 @@ STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
         _var("adcp_realtime.Range", lambda r: r.files.Range),
         _var("adcp_realtime.TiltFactor", lambda r: r.files.TiltFactor),
         _var("adcp_realtime.TiltFactor_ad2cp", lambda r: r.files.TiltFactor_ad2cp),
-        _var("adcp_realtime.Ux", lambda r: r.files.Ux),
-        _var("adcp_realtime.Uy", lambda r: r.files.Uy),
-        _var("adcp_realtime.Uz", lambda r: r.files.Uz),
+        # Not adcp_realtime.Ux/Uy/Uz, for now: ad2cp_matlab 2025b rotates U/V by the declination before working
+        # them out, so its instrument-frame velocities are turned by the declination too. 2026b puts the rotation
+        # after them again; Python already does. They come back with the port of 2026b.
     ),
     "realtime_clean": tuple(
         _var(f"adcp_realtime.{name}", lambda r, name=name: getattr(r.clean, name))
@@ -494,7 +496,7 @@ STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
         *_inverse_vars(raw=True),
         *(
             _var(f"timeseries_adcp.{name}", lambda r, name=name: _timeseries(r)[name])
-            for name in ("time", "Ux", "Uy", "Uz")
+            for name in ("time", "Ux", "Uy", "Uz", "speed_ttw_solution")
         ),
     ),
 }

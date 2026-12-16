@@ -42,9 +42,9 @@ import ADCPFiles
 import ADCPUtils
 
 if "BaseLog" in sys.modules:
-    from BaseLog import log_error, log_warning  # ty: ignore[import-not-found]
+    from BaseLog import log_error, log_info, log_warning  # ty: ignore[import-not-found]
 else:
-    from ADCPLog import log_error, log_warning
+    from ADCPLog import log_error, log_info, log_warning
 
 
 def CleanADCP(
@@ -108,18 +108,22 @@ def CleanADCP(
     # end
 
     # Fix sound speed - using the glider's estimate, interpolated in time over its finite values. Ensembles
-    # outside the glider's data get the median of the rest.
-    good = np.isfinite(glider.sound_velocity)
-    if not good.any():
-        log_error("Failed interpolation of nans in sound velocity - the glider has no sound velocity")
-        return None
-    Svel = np.interp(adcp.time, glider.ctd_time[good], glider.sound_velocity[good], left=np.nan, right=np.nan)
-    Svel[np.isnan(Svel)] = np.nanmedian(Svel)
+    # outside the glider's data get the median of the rest. A dive file without sound_velocity skips it
+    # (ad2cp_matlab 2025b: isfield(glider,'sound_velocity')).
+    if glider.sound_velocity.size == 0:
+        log_info("No sound_velocity in the dive file - no sound speed correction")
+    else:
+        good = np.isfinite(glider.sound_velocity)
+        if not good.any():
+            log_error("Failed interpolation of nans in sound velocity - the glider has no sound velocity")
+            return None
+        Svel = np.interp(adcp.time, glider.ctd_time[good], glider.sound_velocity[good], left=np.nan, right=np.nan)
+        Svel[np.isnan(Svel)] = np.nanmedian(Svel)
 
-    # Scale by the glider's sound speed over the ADCP's own (adcp.Svel, left as the instrument reported it)
-    scale_v = Svel / adcp.Svel
-    for var_n in ["U", "V", "W"]:
-        adcp[var_n] *= scale_v
+        # Scale by the glider's sound speed over the ADCP's own (adcp.Svel, left as the instrument reported it)
+        scale_v = Svel / adcp.Svel
+        for var_n in ["U", "V", "W"]:
+            adcp[var_n] *= scale_v
 
     # % trim range bins
     # names = fieldnames(adcp);

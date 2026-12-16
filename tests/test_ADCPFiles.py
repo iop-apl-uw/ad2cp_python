@@ -332,21 +332,43 @@ def test_sgdata_init_no_ctd_results_raises_missing_dive_data(
     _make_glider_nc(ncf, omit=_NO_CTD)
     with pytest.raises(ADCPFiles.MissingDiveData) as excinfo:
         _init_glider(ncf)
-    assert excinfo.value.args[0] == (
-        "p2670294.nc: no ctd_time, ctd_depth, sound_velocity, depth_avg_curr_east, "
-        "depth_avg_curr_north, speed, vert_speed - skipping ADCP processing for this dive"
-    )
+    # speed/vert_speed are gone too, but the gsm's stand in for them; sound_velocity and the DAC are optional (2025b)
+    assert excinfo.value.args[0] == "p2670294.nc: no ctd_time, ctd_depth - skipping ADCP processing for this dive"
     assert isinstance(excinfo.value, KeyError)  # SGADCP skips a dive on KeyError
     captured = capsys.readouterr()
     assert "Traceback" not in caplog.text + captured.out + captured.err
 
 
-def test_sgdata_init_missing_scalar_raises_missing_dive_data(tmp_path: pathlib.Path):
-    """A missing scalar used to escape init as a bare KeyError."""
+def test_sgdata_init_without_flight_model_uses_the_gsm(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
+    """2025b: no speed in the dive file - the gsm's speeds, no DAC, and the position from the GPS fixes."""
+    logged: list[str] = []
+    monkeypatch.setattr(ADCPFiles, "log_info", lambda s, *_a, **_k: logged.append(str(s)))
+    ncf = tmp_path / "glider.nc"
+    _make_glider_nc(ncf, omit=("speed", "vert_speed", "latitude", "longitude"))
+    with netCDF4.Dataset(ncf, "a") as ds:
+        ds.variables["vert_speed_gsm"][:] = [10.0, 12.0, 14.0]
+    glider = _init_glider(ncf, ADCPConfig.Params(VEHICLE_MODEL="FlightModel"))
+    np.testing.assert_array_equal(glider.Wmod, [0.1, 0.12, 0.14])
+    assert np.isnan(glider.depth_avg_curr_east) and np.isnan(glider.depth_avg_curr_north)
+    # GPS fixes at t 50 (10.0) and 250 (10.5); ctd_time 100, 150, 200
+    np.testing.assert_allclose(glider.latitude, [10.125, 10.25, 10.375])
+    np.testing.assert_allclose(glider.longitude, [10.125, 10.25, 10.375])
+    assert logged == ["glider.nc: no flight model speed - using the gsm's"]
+
+
+def test_sgdata_init_with_flight_model_keeps_the_dac(tmp_path: pathlib.Path):
+    ncf = tmp_path / "glider.nc"
+    _make_glider_nc(ncf)
+    glider = _init_glider(ncf, ADCPConfig.Params(VEHICLE_MODEL="FlightModel"))
+    assert glider.depth_avg_curr_east == 0.0
+
+
+def test_sgdata_init_without_dac_continues_with_nan(tmp_path: pathlib.Path):
+    """The depth-averaged current is optional (used only with W_MODEL_DAC): a missing scalar stays NaN."""
     ncf = tmp_path / "glider.nc"
     _make_glider_nc(ncf, omit=("depth_avg_curr_east",))
-    with pytest.raises(ADCPFiles.MissingDiveData, match="no depth_avg_curr_east -"):
-        _init_glider(ncf)
+    glider = _init_glider(ncf)
+    assert np.isnan(glider.depth_avg_curr_east)
 
 
 @pytest.mark.parametrize(
@@ -413,6 +435,7 @@ def test_sgdata_init_qc_variable_and_unhandled_type(tmp_path: pathlib.Path, caps
         ds.createDimension("qc_strlen", 3)
         qc = ds.createVariable("temperature_qc", "S1", ("sample",))
         qc[:] = np.array([b"0", b"1", b"4"])
+        ds.createVariable("odd_one", "f8", ("sample",))  # in the file, of a type init doesn't load
     ds = netCDF4.Dataset(ncf, "r")
     ds.set_auto_mask(False)
     glider = _SGDataWithQC()

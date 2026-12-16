@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Follows ad2cp_matlab 2025b (tag drop-2025b); the MATLAB references in `testdata/matlab_ref` are regenerated
+  from it:
+  - Realtime: the Earth-coordinate U/V are turned from magnetic to true north by the dive's
+    `magnetic_variation` (the onboard processing leaves the declination out). This changes `-adcp-realtime.nc`
+    velocities. The instrument-frame Ux/Uy/Uz are worked out before the rotation, with the ADCP's own magnetic
+    heading, so they don't change; 2025b turns them too, which ad2cp_matlab 2026b undoes, so the reference test
+    leaves the realtime Ux/Uy/Uz out until the port of 2026b.
+  - A dive without the flight model's `speed` uses the gsm's speeds (as with `VEHICLE_MODEL: gsm`), with no
+    depth-averaged current, and its positions from the GPS fixes when it has no `latitude`/`longitude`. It was
+    skipped.
+  - A dive without `sound_velocity` is processed without the sound-speed correction. It was skipped.
+  - `depth_avg_curr_east`/`depth_avg_curr_north` are optional (used only with `W_MODEL_DAC`); NaN when missing.
 - Realtime processing now matches GitHub ad2cp_matlab (iop-apl-uw/ad2cp_matlab 30b360a) on the three
   fixture dives, stage by stage (load, clean, inverse). This changes `-adcp-realtime.nc` results:
   - Sound-speed gaps: the glider's sound speed is interpolated in time over its finite values only;
@@ -39,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ad2cp_timeseries_speed_ttw` (`-adcp-raw.nc`): the raw inverse's speed through the water at each ensemble
+  (ad2cp_matlab 2025b's `timeseries_adcp.speed_ttw_solution`).
 - `next_dive_gps` (adcp config `params:`): whether a dive's GPS window is closed by the next dive's GPS2 (its last
   fix before diving), which adds the surface drift after the dive. 0 - not used (as ad2cp_matlab 2024d onward,
   which Luc confirms is a bug); 1 - used when the next dive's netCDF file exists (the behaviour until now);

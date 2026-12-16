@@ -111,7 +111,7 @@ def test_extension_skips_dive_without_ctd_results(
 
     captured = capsys.readouterr()
     logged = caplog.text + captured.out + captured.err
-    assert "p1710100.nc: no ctd_time, ctd_depth, sound_velocity" in logged
+    assert "p1710100.nc: no ctd_time, ctd_depth - skipping" in logged
     assert "skipping ADCP processing for this dive" in logged
     assert "Problem loading data" not in logged
     assert "Traceback" not in logged

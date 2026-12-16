@@ -177,6 +177,23 @@ def test_clean_adcp_surface_blank_includes_its_depth():
     np.testing.assert_array_equal(blanked.U[deeper, k], unblanked.U[deeper, j])
 
 
+def test_clean_adcp_without_sound_velocity_skips_the_correction(monkeypatch: pytest.MonkeyPatch):
+    # 2025b: a dive file without sound_velocity is processed, uncorrected
+    logged: list[str] = []
+    monkeypatch.setattr(ADCP, "log_info", lambda s, *_a, **_k: logged.append(str(s)))
+    adcp_realtime, glider, gps, param = _load_raw()
+    glider.sound_velocity = np.empty(0)
+    param.MAX_TILT = 0.0  # keep every ensemble: only the scaling is under test
+    param.WMAX_error = np.inf
+    param.UMAX = np.inf
+    param.sfc_blank = -np.inf
+    U0 = np.copy(adcp_realtime.U)[np.asarray(param.index_bins), :]
+    result = ADCP.CleanADCP(adcp_realtime, glider, param)
+    assert result is not None
+    np.testing.assert_array_equal(result.U, U0)
+    assert any("no sound speed correction" in m for m in logged)
+
+
 def test_clean_adcp_all_nan_sound_velocity_returns_none(capsys: pytest.CaptureFixture[str]):
     adcp_realtime, glider, gps, param = _load_raw()
     glider.sound_velocity = np.full_like(glider.sound_velocity, np.nan)

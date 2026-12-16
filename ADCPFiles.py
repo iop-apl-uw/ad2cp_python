@@ -32,6 +32,7 @@
 import collections
 import pathlib
 import sys
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,9 +47,9 @@ import ADCPUtils
 import ExtendedDataClass
 
 if "BaseLog" in sys.modules:
-    from BaseLog import log_error, log_warning  # ty: ignore[import-not-found]
+    from BaseLog import log_error, log_info, log_warning  # ty: ignore[import-not-found]
 else:
-    from ADCPLog import log_error, log_warning
+    from ADCPLog import log_error, log_info, log_warning
 
 
 class MissingDiveData(KeyError):
@@ -280,8 +281,9 @@ class SGData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
     eng_pitchAng: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     eng_rollAng: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     magnetic_variation: float = 0
-    depth_avg_curr_east: float = 0
-    depth_avg_curr_north: float = 0
+    # NaN when the dive has none, or the gsm speeds are used (as ad2cp_matlab 2025b)
+    depth_avg_curr_east: float = np.nan
+    depth_avg_curr_north: float = np.nan
 
     #
     # Derived/Calulated/Gathered from other dives
@@ -336,35 +338,50 @@ class SGData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
             "depth_avg_curr_north",
         ]
 
-    def required_vars(self, param: ADCPConfig.Params) -> list[str]:
+    @staticmethod
+    def uses_gsm(param: ADCPConfig.Params, available: Collection[str]) -> bool:
+        """Whether the glider's speeds come from the gsm rather than the flight model, as ad2cp_matlab_files.m.
+
+        ``strcmp(param.VEHICLE_MODEL,'gsm') || (~isfield(glider,'speed') && isfield(glider,'speed_gsm'))``: the
+        gsm when asked for, or when the dive has no flight model speed but has the gsm's (2025b).
+
+        Args:
+            param: Inverse processing parameters (the vehicle model asked for).
+            available: The dive file's variable names.
+
+        Returns:
+            True for the gsm speeds.
+        """
+        return param.VEHICLE_MODEL == "gsm" or ("speed" not in available and "speed_gsm" in available)
+
+    def required_vars(self, param: ADCPConfig.Params, available: Collection[str]) -> list[str]:
         """Lists the dive file variables the ADCP processing can't do without.
 
         The rest of load_vars() is optional: position, temperature and salinity
         only feed mission-level products, the other vehicle model's speeds go
-        unused, and eng_pitchAng/eng_rollAng are only used with
-        use_glider_compass on instrument-frame data. A dive without them is
-        still processed.
+        unused, eng_pitchAng/eng_rollAng are only used with use_glider_compass
+        on instrument-frame data, the depth-averaged current only with
+        W_MODEL_DAC, and without sound_velocity the sound-speed correction is
+        skipped (2025b). A dive without them is still processed.
 
         Args:
-            param: Inverse processing parameters (selects the vehicle model's speeds).
+            param: Inverse processing parameters (the vehicle model asked for).
+            available: The dive file's variable names (a dive without the flight model's speeds uses the gsm's).
 
         Returns:
             Variable names, with "trajectory" standing in for ``dive``.
         """
-        speeds = ["speed_gsm", "vert_speed_gsm"] if param.VEHICLE_MODEL == "gsm" else ["speed", "vert_speed"]
+        speeds = ["speed_gsm", "vert_speed_gsm"] if self.uses_gsm(param, available) else ["speed", "vert_speed"]
         return [
             "trajectory",
             "ctd_time",
             "ctd_depth",
-            "sound_velocity",
             "time",
             "eng_head",
             "magnetic_variation",
             "log_gps_time",
             "log_gps_lat",
             "log_gps_lon",
-            "depth_avg_curr_east",
-            "depth_avg_curr_north",
             *speeds,
         ]
 
@@ -386,18 +403,18 @@ class SGData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
                 results after MakeDiveProfiles bailed out - sg267's dead Legato),
                 or has no GPS fix before or after the dive.
         """
-        missing = [v for v in self.required_vars(param) if v not in ds.variables]
+        missing = [v for v in self.required_vars(param, ds.variables) if v not in ds.variables]
         if missing:
             raise MissingDiveData(f"{ncf_name.name}: no {', '.join(missing)} - skipping ADCP processing for this dive")
 
         absent_optional = []
         for var_n in self.load_vars():
             v = self[var_n]
+            if var_n != "dive" and var_n not in ds.variables:
+                # Optional - required ones were checked above. Arrays stay empty, scalars NaN.
+                absent_optional.append(var_n)
+                continue
             if isinstance(v, np.ndarray):
-                if var_n not in ds.variables:
-                    # Optional - required ones were checked above
-                    absent_optional.append(var_n)
-                    continue
                 try:
                     self[var_n] = ds.variables[var_n][:]
                 except Exception:
@@ -505,9 +522,20 @@ class SGData(ExtendedDataClass.ExtendedDataClass, SaveToHDF5):
         # end
 
         h = ADCPUtils.course_interp(self.time, self.eng_head, self.ctd_time) + self.magnetic_variation
-        if param.VEHICLE_MODEL == "gsm":
+        if self.uses_gsm(param, ds.variables):
+            if param.VEHICLE_MODEL != "gsm":
+                log_info(f"{ncf_name.name}: no flight model speed - using the gsm's")
             vert_speed_var = "vert_speed_gsm"
             speed_var = "speed_gsm"
+            # As ad2cp_matlab_files.m (2025b), whenever the gsm's speeds are used: no depth-averaged current, and the
+            # position from the GPS fixes if the dive has none
+            self.depth_avg_curr_east = np.nan
+            self.depth_avg_curr_north = np.nan
+            if "latitude" not in ds.variables:
+                # latlon2xy above left gps.LL relative to LL0 (MATLAB's copy stays in degrees)
+                ll = gps.LL + LL0
+                self.longitude = np.interp(self.ctd_time, gps.log_gps_time, ll.real, left=np.nan, right=np.nan)
+                self.latitude = np.interp(self.ctd_time, gps.log_gps_time, ll.imag, left=np.nan, right=np.nan)
         else:
             vert_speed_var = "vert_speed"
             speed_var = "speed"

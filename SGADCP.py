@@ -98,6 +98,7 @@ TIMESERIES_VARS = {
     "Ux": "timeseries_velocity_x",
     "Uy": "timeseries_velocity_y",
     "Uz": "timeseries_velocity_z",
+    "speed_ttw_solution": "timeseries_speed_ttw",
 }
 
 # Global attributes copied from the dive netCDF files
@@ -398,6 +399,8 @@ def clean_and_invert(
         DEBUG_PDB_F()
         log_error(f"Problem performing the {kind} inverse calculation", "exc")
         return None
+    if timeseries is not None:
+        ADCPRaw.add_speed_ttw(timeseries, D)
     return DiveResult(adcp, D, profile, inverse_tmp, timeseries)
 
 

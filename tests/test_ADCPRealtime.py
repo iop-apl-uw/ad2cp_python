@@ -95,6 +95,33 @@ def test_enu_coordinate_system_identity_rotation():
     np.testing.assert_allclose(adcp_realtime.Uz, adcp_realtime.W)
 
 
+def test_enu_rotates_u_v_by_the_declination_after_the_instrument_frame():
+    # 2025b: the onboard processing used magnetic north, so U/V turn by -magnetic_variation. Ux/Uy/Uz come from
+    # the data as recorded (with the ADCP's magnetic heading), so the declination leaves them alone.
+    def run(variation: float) -> ADCPFiles.ADCPRealtimeData:
+        adcp_realtime = ADCPFiles.ADCPRealtimeData(
+            coordinateSystem=0,
+            pitch=np.array([10.0, -12.0]),
+            roll=np.array([1.0, -2.0]),
+            heading=np.array([30.0, 200.0]),
+            U=np.array([[0.1, -0.2], [0.3, 0.05]]),
+            V=np.array([[0.2, 0.1], [-0.1, 0.4]]),
+            W=np.array([[0.01, 0.02], [0.03, -0.01]]),
+        )
+        ADCPRealtime.TransformToInstrument(
+            adcp_realtime, ADCPFiles.SGData(magnetic_variation=variation), ADCPConfig.Params()
+        )
+        return adcp_realtime
+
+    plain, turned = run(0.0), run(15.2)
+    expected = (plain.U + 1j * plain.V) * np.exp(-1j * np.pi * 15.2 / 180)
+    np.testing.assert_allclose(turned.U, expected.real, rtol=0, atol=1e-15)
+    np.testing.assert_allclose(turned.V, expected.imag, rtol=0, atol=1e-15)
+    np.testing.assert_array_equal(turned.W, plain.W)
+    for name in ("Ux", "Uy", "Uz"):
+        np.testing.assert_array_equal(turned[name], plain[name])
+
+
 def test_xyz_then_enu_round_trips_to_original_instrument_frame():
     # Forward-transforming instrument-frame data to Earth frame (coordinateSystem=1),
     # then inverse-transforming that Earth-frame result back (coordinateSystem=0),

@@ -334,3 +334,13 @@ def test_near_glider_timeseries_means_the_first_two_bins_ignoring_nan():
     np.testing.assert_array_equal(ts.Ux, [2.0, 4.0, np.nan])
     np.testing.assert_array_equal(ts.Uz, [6.0, 12.0, np.nan])
     np.testing.assert_array_equal(ts.time, adcp.time)
+
+
+def test_add_speed_ttw_interpolates_the_solution_speed_nan_outside():
+    ts = ADCPRaw.NearGliderTimeseries(time=np.array([0.0, 15.0, 25.0, 40.0]))
+    D = ADCPFiles.ADCPInverseResults()
+    D.time = np.array([10.0, 20.0, 30.0])
+    D.UVttw_solution = np.array([3.0 + 4.0j, 0.0 + 0.0j, 6.0 + 8.0j])  # |UV| 5, 0, 10
+    D.Wttw_solution = np.array([0.0, 0.0, 0.0])
+    ADCPRaw.add_speed_ttw(ts, D)
+    np.testing.assert_array_equal(ts.speed_ttw_solution, [np.nan, 2.5, 5.0, np.nan])

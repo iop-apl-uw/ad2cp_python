@@ -606,6 +606,8 @@ class NearGliderTimeseries(ExtendedDataClass.ExtendedDataClass, ADCPFiles.SaveTo
     Ux: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     Uy: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
     Uz: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
+    # The inverse's speed through the water at each ensemble (ad2cp_matlab 2025b): see add_speed_ttw
+    speed_ttw_solution: npt.NDArray[np.float64] = field(default_factory=(lambda: np.empty(0)))
 
 
 # The bins averaged for the near-glider time series (MATLAB's iz = 1:2)
@@ -630,3 +632,17 @@ def near_glider_timeseries(adcp: ADCPFiles.ADCPRealtimeData) -> NearGliderTimese
         for name in ("Ux", "Uy", "Uz"):
             ts[name] = np.nanmean(adcp[name][NEAR_GLIDER_BINS, :], axis=0)
     return ts
+
+
+def add_speed_ttw(ts: NearGliderTimeseries, D: ADCPFiles.ADCPInverseResults) -> None:
+    """Adds the inverse's speed through the water to the time series, as ``ad2cp_matlab_processing.m`` (2025b).
+
+    ``interp1(glider_time, sqrt(uttw.^2+vttw.^2+wttw.^2), adcp_raw.time)``: the speed of the inverse's
+    solution, on its time grid, interpolated to the ensembles' times; NaN outside the grid, as interp1.
+
+    Args:
+        ts: The near-glider time series, updated in place.
+        D: The inverse's results for the same data.
+    """
+    speed = np.sqrt(np.real(D.UVttw_solution) ** 2 + np.imag(D.UVttw_solution) ** 2 + D.Wttw_solution**2)
+    ts.speed_ttw_solution = np.interp(ts.time, D.time, speed, left=np.nan, right=np.nan)

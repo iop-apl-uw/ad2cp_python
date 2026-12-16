@@ -61,7 +61,9 @@ def TransformToInstrument(
     velocities, according to ``adcp_realtime.coordinateSystem``:
 
     - ``coordinateSystem == 0``: the raw ``U``/``V``/``W`` are already ENU: the
-      inverse heading/tilt rotation is applied to compute ``Ux``/``Uy``/``Uz``.
+      inverse heading/tilt rotation is applied to compute ``Ux``/``Uy``/``Uz``. The
+      onboard processing used magnetic north, so ``U``/``V`` are then rotated by
+      ``glider.magnetic_variation`` to true north.
     - ``coordinateSystem == 1``: the raw ``U``/``V``/``W`` are already instrument
       frame (copied to ``Ux``/``Uy``/``Uz``); the forward heading/tilt rotation is
       applied to compute Earth-frame ``U``/``V``/``W``, overwriting the raw
@@ -71,8 +73,8 @@ def TransformToInstrument(
 
     Args:
         adcp_realtime: Realtime ADCP data, read/written in place.
-        glider: Glider engineering data, used for the ``coordinateSystem == 1``
-            glider-compass override.
+        glider: Glider data: the magnetic declination, and the engineering data for the
+            ``coordinateSystem == 1`` glider-compass override.
         param: Inverse processing parameters; ``param.use_glider_compass`` gates
             the glider-compass override for ``coordinateSystem == 1``.
 
@@ -114,6 +116,14 @@ def TransformToInstrument(
         adcp_realtime.Ux = VelXYZ[0, :, :]
         adcp_realtime.Uy = VelXYZ[1, :, :]
         adcp_realtime.Uz = VelXYZ[2, :, :]
+
+        # The onboard processing leaves out the magnetic declination (ad2cp_matlab 2025b):
+        # UU = (adcp_realtime.U+1i*adcp_realtime.V)*exp(-1i*pi*glider.magnetic_variation/180);
+        # After the instrument-frame velocities above, which go with the ADCP's own (magnetic) heading - 2026b's
+        # order. 2025b rotated first, which turned Ux/Uy/Uz by the declination as well.
+        UU = (adcp_realtime.U + 1j * adcp_realtime.V) * np.exp(-1j * np.pi * glider.magnetic_variation / 180.0)
+        adcp_realtime.U = UU.real
+        adcp_realtime.V = UU.imag
 
     elif adcp_realtime.coordinateSystem == 1:
         # Real-time data is already in instrument (XYZ) frame.

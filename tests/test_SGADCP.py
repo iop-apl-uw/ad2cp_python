@@ -309,6 +309,8 @@ def test_main_both_writes_realtime_and_raw_files(tmp_path: pathlib.Path):
         assert "raw data" in ds.variables["ad2cp_inv_profile_uocn"].comments
         n = ds.dimensions["ad2cp_timeseries_point"].size
         assert n > 100 and ds.variables["ad2cp_timeseries_uz"].shape == (n,)
+        speed = ds.variables["ad2cp_timeseries_speed_ttw"][:]
+        assert speed.shape == (n,) and 0.05 < np.nanmedian(speed) < 1.0  # a glider's speed through the water
     with h5py.File(mission_dir / "p2650005_raw.hdf5") as hdf:
         assert {"adcp_raw", "timeseries_adcp", "inverse_tmp"} <= set(hdf.keys())
     assert (mission_dir / "p2650005.hdf5").exists()

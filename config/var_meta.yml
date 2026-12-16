@@ -374,6 +374,18 @@ timeseries_velocity_z:
   nc_type: f
   decimal_pts: 3
 
+timeseries_speed_ttw:
+  nc_varname: ad2cp_timeseries_speed_ttw
+  nc_dimensions: ['ad2cp_timeseries_point']
+  nc_attribs:
+    FillValue: -999
+    description: Glider speed through the water from the inverse solution, at the time of each ensemble
+    comments: Near-glider time series from ad2cp processing of raw data
+    units: m s-1
+    coverage_content_type: modelResult
+  nc_type: f
+  decimal_pts: 3
+
 inverse_profile_glider_velocity_east:
   nc_varname: ad2cp_inv_profile_uttw_solution
   nc_dimensions: ['ad2cp_inv_profile_point', 'ad2cp_inv_profile']

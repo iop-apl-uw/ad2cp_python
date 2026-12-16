@@ -139,6 +139,8 @@ if ~isempty(adcp_raw)
   timeseries_adcp.Ux = mean(adcp_raw.Ux(iz, :), 1, 'omitnan');
   timeseries_adcp.Uy = mean(adcp_raw.Uy(iz, :), 1, 'omitnan');
   timeseries_adcp.Uz = mean(adcp_raw.Uz(iz, :), 1, 'omitnan');
+  timeseries_adcp.speed_ttw_solution = interp1(ad2cp_inv.glider_time, sqrt(ad2cp_inv.glider_uttw.^2 + ...
+    ad2cp_inv.glider_vttw.^2 + ad2cp_inv.glider_wttw.^2), adcp_raw.time); % 2025b
   save_stage('raw_inverse', struct('ad2cp_inv', ad2cp_inv, 'variables_for_plots', variables_for_plots, ...
                                    'timeseries_adcp', timeseries_adcp, 'param', param));
 end
