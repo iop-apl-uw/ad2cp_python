@@ -55,3 +55,14 @@ def test_full_pathlib_action_list_of_paths(tmp_path: pathlib.Path):
 def test_adcp_options_unknown_calling_module_returns_none(capsys: pytest.CaptureFixture[str]):
     assert ADCPOpts.ADCPOptions("test", "NotAModule", []) is None
     assert "Unknown calling_module NotAModule" in capsys.readouterr().err
+
+
+def test_dive_list_numbers_and_ranges():
+    assert ADCPOpts.dive_list("100:102, 110") == [100, 101, 102, 110]
+    assert ADCPOpts.dive_list("5") == [5]
+
+
+@pytest.mark.parametrize("text", ["a", "1:b", "1;2"])
+def test_dive_list_rejects_what_is_not_a_dive(text: str):
+    with pytest.raises(argparse.ArgumentTypeError, match="not a dive number"):
+        ADCPOpts.dive_list(text)

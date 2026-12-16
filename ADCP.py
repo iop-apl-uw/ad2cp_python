@@ -513,7 +513,7 @@ def Inverse(
     weights: ADCPConfig.Weights,
     param: ADCPConfig.Params,
     inverse_tmp: dict | None = None,
-) -> tuple[ADCPFiles.ADCPInverseResults, ADCPFiles.ADCPProfile, None, dict | None]:
+) -> tuple[ADCPFiles.ADCPInverseResults, ADCPFiles.ADCPProfile, ADCPFiles.GPSConstraints, dict | None]:
     """Performs the ADCP shear-based inverse calculation for a single dive.
 
     Matches ``ad2cp_inverse6`` from the original matlab code.
@@ -527,10 +527,11 @@ def Inverse(
         inverse_tmp: If not None, populated with intermediate matrices/vectors for debugging.
 
     Returns:
-        A tuple ``(D, profile, None, inverse_tmp)``:
+        A tuple ``(D, profile, gps_constraints, inverse_tmp)``:
             D: Inverse results on the ADCP ensemble time grid.
             profile: Inverse results on the glider profile depth grid.
-            None: Reserved for plotting variables (not currently populated).
+            gps_constraints: The GPS constraints - each window between two fixes and the velocity over ground the
+                fixes give (MATLAB's ``variables_for_plots.gps_constraints``).
             inverse_tmp: The same dict passed in, if any, now populated.
 
     Raises:
@@ -1454,7 +1455,7 @@ def Inverse(
     # variables_for_plots.Nt = Nt;
     # variables_for_plots.Nz = Nz;
 
-    return (D, profile, None, inverse_tmp)
+    return (D, profile, gps_constraints, inverse_tmp)
 
 
 # Metres per degree of latitude, as ad2cp_matlab_processing.m's flat-earth track (dlat = 1/111320)

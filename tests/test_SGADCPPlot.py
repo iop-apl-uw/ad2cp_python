@@ -113,13 +113,13 @@ def test_main_setup_plot_directory_failure_returns_1(monkeypatch: pytest.MonkeyP
 def test_generate_plots_ds_none_returns_none(tmp_path: pathlib.Path):
     bad_nc = tmp_path / "bad.nc"
     bad_nc.write_text("not a real netcdf file")
-    opts = argparse.Namespace(min_plot_depth=0.0, max_plot_depth=1000.0)
+    opts = argparse.Namespace(dives=[], min_plot_depth=0.0, max_plot_depth=1000.0)
     assert SGADCPPlot.GeneratePlots(bad_nc, opts) is None
 
 
 def test_generate_plots_min_depth_greater_than_max_returns_none(tmp_path: pathlib.Path):
     output_nc = _build_output_nc(tmp_path)
-    opts = argparse.Namespace(min_plot_depth=1000.0, max_plot_depth=0.0)
+    opts = argparse.Namespace(dives=[], min_plot_depth=1000.0, max_plot_depth=0.0)
     assert SGADCPPlot.GeneratePlots(output_nc, opts) is None
 
 
@@ -130,7 +130,7 @@ def test_generate_plots_plot_func_exception_logged(monkeypatch: pytest.MonkeyPat
         raise ValueError("boom")
 
     monkeypatch.setattr(SGADCPPlot, "PlotOceanVelocity", _raise)
-    opts = argparse.Namespace(min_plot_depth=0.0, max_plot_depth=1000.0)
+    opts = argparse.Namespace(dives=[], min_plot_depth=0.0, max_plot_depth=1000.0)
     # Exception is caught and logged inside GeneratePlots - no raise expected.
     assert SGADCPPlot.GeneratePlots(output_nc, opts) is None
 
@@ -142,7 +142,7 @@ def test_plot_ocean_velocity_missing_variable_returns_none(tmp_path: pathlib.Pat
         ds.renameVariable("ad2cp_inv_profile_uocn", "renamed_uocn")
     ds = ADCPUtils.open_netcdf_file(output_nc, mask_results=True)
     assert ds is not None
-    opts = argparse.Namespace(min_plot_depth=0.0, max_plot_depth=1000.0)
+    opts = argparse.Namespace(dives=[], min_plot_depth=0.0, max_plot_depth=1000.0)
     assert SGADCPPlot.PlotOceanVelocity(output_nc, ds, opts) is None
     ds.close()
 
@@ -155,7 +155,7 @@ def test_plot_ocean_velocity_generic_exception_returns_none(tmp_path: pathlib.Pa
     # getncattr is the last statement in PlotOceanVelocity's variable-reading
     # try block, so raising here (a non-KeyError) hits the generic
     # "except Exception:" branch specifically, distinct from the KeyError one.
-    opts = argparse.Namespace(min_plot_depth=0.0, max_plot_depth=1000.0)
+    opts = argparse.Namespace(dives=[], min_plot_depth=0.0, max_plot_depth=1000.0)
     wrapped_ds = cast(netCDF4.Dataset, _RaisingGetncattrDataset(ds))
     assert SGADCPPlot.PlotOceanVelocity(output_nc, wrapped_ds, opts) is None
     ds.close()
@@ -165,3 +165,50 @@ def test_write_output_files_no_plot_directory_returns_empty_list():
     opts = argparse.Namespace(plot_directory=None)
     fig = plotly.graph_objects.Figure()
     assert SGADCPPlot.write_output_files(opts, "base_name", fig) == []
+
+
+def test_dives_plots_each_dive_and_skips_one_not_in_the_file(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+):
+    output_nc = _build_output_nc(tmp_path)
+    plots_dir = tmp_path / "plots"
+    assert SGADCPPlot.main([str(output_nc), "--plot_directory", str(plots_dir), "--dives", "1,7"]) == 0
+    stem = output_nc.stem
+    for suffix in ("velocity_time", "velocity_depth", "track"):
+        assert (plots_dir / f"{stem}_dive0001_{suffix}.html").exists()
+    assert not list(plots_dir.glob("*_dive0007_*"))
+    captured = capsys.readouterr()
+    assert "Dive 7 is not in" in captured.out + captured.err
+
+
+def test_dives_on_a_file_without_the_per_dive_variables(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]):
+    output_nc = _build_output_nc(tmp_path)
+    old_nc = tmp_path / "old.nc"
+    with netCDF4.Dataset(output_nc) as src, netCDF4.Dataset(old_nc, "w") as dst:
+        for name, dim in src.dimensions.items():
+            dst.createDimension(name, len(dim))
+        for name in ("ad2cp_inv_profile_dive",):
+            var = src.variables[name]
+            dst.createVariable(name, var.dtype, var.dimensions)[:] = var[:]
+    opts = argparse.Namespace(dives=[1], plot_directory=tmp_path)
+    with netCDF4.Dataset(old_nc) as ds:
+        assert SGADCPPlot.PlotDives(old_nc, ds, opts) == []
+    captured = capsys.readouterr()
+    assert "reprocess with SGADCP for per-dive plots" in captured.out + captured.err
+
+
+def test_dives_figure_failure_is_logged_and_the_rest_drawn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+):
+    output_nc = _build_output_nc(tmp_path)
+
+    def _raise(_data: object) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setitem(SGADCPPlot.ADCPDivePlots.PLOTS, "track", _raise)
+    opts = argparse.Namespace(dives=[1], plot_directory=tmp_path)
+    with netCDF4.Dataset(output_nc) as ds:
+        outs = SGADCPPlot.PlotDives(output_nc, ds, opts)
+    assert len(outs) == 4  # velocity_time and velocity_depth, html and webp each
+    captured = capsys.readouterr()
+    assert "Problem plotting dive 1 track" in captured.out + captured.err

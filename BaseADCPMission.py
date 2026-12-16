@@ -338,10 +338,15 @@ def main(
 
         f_adcp_present = True
 
+        # Dive numbers a dive file lacks: its own dive, one per value of the variable they index (set below)
+        dive_fill = []
         for var_name, kind in optional_vars.items():
             nc_name = var_meta[var_name].nc_varname
             if nc_name in ds.variables:
                 vars_tmp[var_name] = ds.variables[nc_name][:].filled(fill_value=np.nan)
+                continue
+            if ADCPMissionVars.MISSION_VARS[var_name].source == ADCPMissionVars.Source.DIVE:
+                dive_fill.append(var_name)
                 continue
             missing_optional.add(var_name)
             if kind == ADCPMissionVars.Kind.PROFILE:
@@ -359,6 +364,9 @@ def main(
                 depth_grid = ds.variables["ad2cp_inv_profile_depth"][:].filled(fill_value=np.nan)
 
             glider_dive = ds.variables["trajectory"][:].filled(fill_value=np.nan)[0]
+            for var_name in dive_fill:
+                like = vars_tmp[ADCPMissionVars.MISSION_VARS[var_name].like]
+                vars_tmp[var_name] = np.full(np.size(like), int(glider_dive), dtype=np.int32)
             glider_longitude = ds.variables["longitude"][:].filled(fill_value=np.nan)
             glider_latitude = ds.variables["latitude"][:].filled(fill_value=np.nan)
             glider_temperature = ds.variables["temperature"][:].filled(fill_value=np.nan)

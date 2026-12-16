@@ -45,6 +45,7 @@ import plotly.graph_objects
 import xarray as xr
 from plotly.subplots import make_subplots
 
+import ADCPDivePlots
 import ADCPOpts
 import ADCPPlotUtils
 import ADCPUtils
@@ -378,7 +379,41 @@ def GeneratePlots(ncf_name: pathlib.Path, adcp_opts: argparse.Namespace) -> None
             log_error(f"Problem plotting  {plot_func}", "exc")
             continue
 
+    if adcp_opts.dives:
+        PlotDives(ncf_name, ds, adcp_opts)
+
     ds.close()
+
+
+def PlotDives(ncf_name: pathlib.Path, ds: netCDF4.Dataset, adcp_opts: argparse.Namespace) -> list[str]:
+    """Plots each dive in ``adcp_opts.dives`` as ad2cp_matlab does (ADCPDivePlots).
+
+    Args:
+        ncf_name: The mission file, used to name the output files.
+        ds: The open mission file.
+        adcp_opts: Command line options; uses ``adcp_opts.dives``.
+
+    Returns:
+        The files written.
+    """
+    if "ad2cp_inv_glider_dive" not in ds.variables:
+        log_warning(f"{ncf_name.name} has no per-dive variables - reprocess with SGADCP for per-dive plots")
+        return []
+    outs = []
+    for dive in adcp_opts.dives:
+        data = ADCPDivePlots.from_mission(ds, dive)
+        if data is None:
+            log_warning(f"Dive {dive} is not in {ncf_name.name} - skipping")
+            continue
+        for suffix, make_figure in ADCPDivePlots.PLOTS.items():
+            try:
+                fig = make_figure(data)
+            except Exception:
+                DEBUG_PDB_F()
+                log_error(f"Problem plotting dive {dive} {suffix}", "exc")
+                continue
+            outs.extend(write_output_files(adcp_opts, f"{ncf_name.stem}_dive{dive:04d}_{suffix}", fig))
+    return outs
 
 
 def main(cmdline_args: list[str] = sys.argv[1:]) -> int:

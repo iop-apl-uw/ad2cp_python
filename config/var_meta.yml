@@ -1131,3 +1131,182 @@ inverse_track_y_ttw_model:
     coverage_content_type: physicalMeasurement
   nc_type: f
   decimal_pts: 2
+inverse_dive:
+  nc_varname: ad2cp_inv_glider_dive
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Dive number of each solution point
+    comments: Output of ad2cp inverse processing of realtime data
+    units: dive number
+    coverage_content_type: coordinate
+  nc_type: i
+  decimal_pts: 0
+inverse_model_velocity_east:
+  nc_varname: ad2cp_inv_glider_uttw_model
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Eastward glider velocity through the water from the flight model, at each solution point
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m s-1
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 3
+inverse_model_velocity_north:
+  nc_varname: ad2cp_inv_glider_vttw_model
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Northward glider velocity through the water from the flight model, at each solution point
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m s-1
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 3
+inverse_model_velocity_vertical:
+  nc_varname: ad2cp_inv_glider_wttw_model
+  nc_dimensions: ['ad2cp_inv_glider_point']
+  nc_attribs:
+    FillValue: -999
+    description: Vertical glider velocity through the water from the flight model, at each solution point
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m s-1
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 3
+inverse_gps_dive:
+  nc_varname: ad2cp_inv_gps_dive
+  nc_dimensions: ['ad2cp_inv_gps_point']
+  nc_attribs:
+    FillValue: -999
+    description: Dive number of each GPS fix the inverse used
+    comments: Output of ad2cp inverse processing of realtime data
+    units: dive number
+    coverage_content_type: coordinate
+  nc_type: i
+  decimal_pts: 0
+inverse_gps_time:
+  nc_varname: ad2cp_inv_gps_time
+  nc_dimensions: ['ad2cp_inv_gps_point']
+  nc_attribs:
+    FillValue: -999
+    description: Time of each GPS fix the inverse used
+    comments: Output of ad2cp inverse processing of realtime data
+    units: seconds since 1970-1-1 00:00:00
+    standard_name: time
+    coverage_content_type: physicalMeasurement
+  nc_type: d
+  decimal_pts: 0
+inverse_gps_latitude:
+  nc_varname: ad2cp_inv_gps_latitude
+  nc_dimensions: ['ad2cp_inv_gps_point']
+  nc_attribs:
+    FillValue: -999
+    description: Latitude of each GPS fix the inverse used
+    comments: Output of ad2cp inverse processing of realtime data
+    units: degrees_north
+    standard_name: latitude
+    coverage_content_type: physicalMeasurement
+  nc_type: d
+  decimal_pts: 6
+inverse_gps_longitude:
+  nc_varname: ad2cp_inv_gps_longitude
+  nc_dimensions: ['ad2cp_inv_gps_point']
+  nc_attribs:
+    FillValue: -999
+    description: Longitude of each GPS fix the inverse used
+    comments: Output of ad2cp inverse processing of realtime data
+    units: degrees_east
+    standard_name: longitude
+    coverage_content_type: physicalMeasurement
+  nc_type: d
+  decimal_pts: 6
+inverse_gps_x:
+  nc_varname: ad2cp_inv_gps_x
+  nc_dimensions: ['ad2cp_inv_gps_point']
+  nc_attribs:
+    FillValue: -999
+    description: Eastward distance of each GPS fix from the last fix before the dive (the track's origin)
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 2
+inverse_gps_y:
+  nc_varname: ad2cp_inv_gps_y
+  nc_dimensions: ['ad2cp_inv_gps_point']
+  nc_attribs:
+    FillValue: -999
+    description: Northward distance of each GPS fix from the last fix before the dive (the track's origin)
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 2
+inverse_constraint_dive:
+  nc_varname: ad2cp_inv_constraint_dive
+  nc_dimensions: ['ad2cp_inv_constraint']
+  nc_attribs:
+    FillValue: -999
+    description: Dive number of each GPS constraint (the window between two fixes)
+    comments: Output of ad2cp inverse processing of realtime data
+    units: dive number
+    coverage_content_type: coordinate
+  nc_type: i
+  decimal_pts: 0
+inverse_constraint_time_start:
+  nc_varname: ad2cp_inv_constraint_time_start
+  nc_dimensions: ['ad2cp_inv_constraint']
+  nc_attribs:
+    FillValue: -999
+    description: Start of the GPS constraint's window (its first solution point)
+    comments: Output of ad2cp inverse processing of realtime data
+    units: seconds since 1970-1-1 00:00:00
+    coverage_content_type: physicalMeasurement
+  nc_type: d
+  decimal_pts: 0
+inverse_constraint_time_end:
+  nc_varname: ad2cp_inv_constraint_time_end
+  nc_dimensions: ['ad2cp_inv_constraint']
+  nc_attribs:
+    FillValue: -999
+    description: End of the GPS constraint's window (its last solution point)
+    comments: Output of ad2cp inverse processing of realtime data
+    units: seconds since 1970-1-1 00:00:00
+    coverage_content_type: physicalMeasurement
+  nc_type: d
+  decimal_pts: 0
+inverse_constraint_velocity_east:
+  nc_varname: ad2cp_inv_constraint_u
+  nc_dimensions: ['ad2cp_inv_constraint']
+  nc_attribs:
+    FillValue: -999
+    description: Eastward velocity over ground between the window's GPS fixes (glider + ocean)
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m s-1
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 4
+inverse_constraint_velocity_north:
+  nc_varname: ad2cp_inv_constraint_v
+  nc_dimensions: ['ad2cp_inv_constraint']
+  nc_attribs:
+    FillValue: -999
+    description: Northward velocity over ground between the window's GPS fixes (glider + ocean)
+    comments: Output of ad2cp inverse processing of realtime data
+    units: m s-1
+    coverage_content_type: physicalMeasurement
+  nc_type: f
+  decimal_pts: 4
+inverse_constraint_dac:
+  nc_varname: ad2cp_inv_constraint_dac
+  nc_dimensions: ['ad2cp_inv_constraint']
+  nc_attribs:
+    FillValue: -999
+    description: 1 - the window constrains the depth-averaged current (the dive); 0 - a surface constraint
+    comments: Output of ad2cp inverse processing of realtime data
+    units: '1'
+    coverage_content_type: physicalMeasurement
+  nc_type: i
+  decimal_pts: 0

@@ -312,6 +312,22 @@ def _check_2026b_outputs(ds: netCDF4.Dataset) -> None:
     # The inverse's solution at the glider, as the basestation's mission file has it
     for name in ("depth", "uocn", "vocn", "wocn", "uttw", "vttw", "wttw"):
         assert ds.variables[f"ad2cp_inv_glider_{name}"].shape == (n_points,)
+    # What the per-dive plots need: each point's dive, the flight model, the GPS fixes and the GPS windows
+    dives = set(ds.variables["ad2cp_inv_profile_dive"][:].tolist())
+    assert set(ds.variables["ad2cp_inv_glider_dive"][:].tolist()) == dives
+    for name in ("uttw_model", "vttw_model", "wttw_model"):
+        assert ds.variables[f"ad2cp_inv_glider_{name}"].shape == (n_points,)
+    n_fixes = ds.dimensions["ad2cp_inv_gps_point"].size
+    for name in ("dive", "time", "latitude", "longitude", "x", "y"):
+        assert ds.variables[f"ad2cp_inv_gps_{name}"].shape == (n_fixes,)
+    assert set(ds.variables["ad2cp_inv_gps_dive"][:].tolist()) == dives
+    assert np.nanmax(np.abs(ds.variables["ad2cp_inv_gps_latitude"][:] - lat0)) < 0.1
+    window_dive = ds.variables["ad2cp_inv_constraint_dive"][:]
+    dac = ds.variables["ad2cp_inv_constraint_dac"][:]
+    for dive in dives:  # one DAC window per dive
+        assert dac[window_dive == dive].tolist().count(1) == 1
+    start, end = ds.variables["ad2cp_inv_constraint_time_start"][:], ds.variables["ad2cp_inv_constraint_time_end"][:]
+    assert np.all(start < end)
 
 
 def test_main_both_writes_realtime_and_raw_files(tmp_path: pathlib.Path):

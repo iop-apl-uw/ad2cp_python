@@ -84,6 +84,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Per-dive plots, after ad2cp_matlab's `ad2cp_matlab_plot_dive_results.m`: `SGADCPPlot.py --dives 100:105,110`
+  draws, for each dive, the velocity against dive time (`<file>_dive<NNNN>_velocity_time`), against depth
+  (`_velocity_depth`) and the track over ground (`_track`), from SGADCP's mission file (new module
+  `ADCPDivePlots`). A mission file from before this change gets a message to reprocess it with SGADCP. The
+  basestation's plots are unchanged.
+- The mission files from both paths gain what those plots need:
+  - each glider point's dive (`ad2cp_inv_glider_dive`) and the flight model at the glider
+    (`ad2cp_inv_glider_uttw_model`/`_vttw_model`/`_wttw_model`);
+  - the GPS fixes the inverse used (`ad2cp_inv_gps_dive`, `_time`, `_latitude`, `_longitude`, `_x`, `_y`, on
+    `ad2cp_inv_gps_point`);
+  - the GPS constraints, one per window between fixes (`ad2cp_inv_constraint_dive`, `_time_start`,
+    `_time_end`, `_u`, `_v`, `_dac`, on `ad2cp_inv_constraint`).
+  In the basestation's mission file, a dive file from before these gets its own dive for the glider points and no
+  fixes or windows.
+- `ADCP.Inverse` returns the GPS constraints (MATLAB's `variables_for_plots.gps_constraints`) in the slot that
+  was always None.
+
 - ad2cp_matlab 2026b outputs, in SGADCP's realtime and raw files and the basestation's per-dive and mission
   files: profiles of the shear (a linear fit over bins 2-8), the near-glider velocity along and across the
   glider's heading and W (bins 2-3), pitch and acoustic amplitude (`ad2cp_inv_profile_shear_x/_y/_z`, `_uh_x/_y`,

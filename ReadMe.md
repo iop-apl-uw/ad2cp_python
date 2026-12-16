@@ -102,6 +102,9 @@ The standalone driver for plotting is `SGADCPPlot.py`.  Run
 	[uv run | python] SGADCPPlot.py --help
 
 to see the command line usage.  The Seaglider per-dive netCDF files are not updated or altered using the program.
+With `--dives` (dive numbers and first:last ranges, e.g. `--dives 100:105,110`) it also draws each dive as
+ad2cp_matlab does - the velocities against dive time and against depth, and the track over ground - from a mission
+file SGADCP wrote.
 
 The basesation3 extensions - `BaseADCP.py` and `BaseADCPMission.py` can be both run from the commannd line (in addition to being invoked as part of normal 
 Seaglider processing) - run

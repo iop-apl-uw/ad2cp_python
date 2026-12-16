@@ -557,7 +557,7 @@ def main(
             # The depth grid of the profiles (the mission file has its own)
             "inverse_profile_depth": profile.z,
             # The inverse's outputs, as SGADCP's mission files carry them
-            **ADCPMissionVars.dive_vars(D, profile, track, timeseries),
+            **ADCPMissionVars.dive_vars(glider.dive, D, profile, track, timeseries, gps, variables_for_plot),
         }
 
         if base_opts.adcp_include_frame_vel:

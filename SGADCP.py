@@ -102,6 +102,8 @@ class DiveResult:
     inverse_tmp: dict[str, Any] | None
     timeseries: ADCPRaw.NearGliderTimeseries | None = None
     track: ADCPFiles.TrackOverGround | None = None
+    gps: ADCPFiles.GPSData | None = None
+    constraints: ADCPFiles.GPSConstraints | None = None
 
 
 @dataclasses.dataclass
@@ -151,7 +153,9 @@ class MissionResults:
             self.temperature.append(ADCPUtils.bindata(glider.ctd_depth[cast], glider.temperature[cast], depth_grid)[0])
             self.salinity.append(ADCPUtils.bindata(glider.ctd_depth[cast], glider.salinity[cast], depth_grid)[0])
 
-        for k, v in ADCPMissionVars.dive_vars(result.D, result.profile, result.track, result.timeseries).items():
+        for k, v in ADCPMissionVars.dive_vars(
+            glider.dive, result.D, result.profile, result.track, result.timeseries, result.gps, result.constraints
+        ).items():
             self.inverse[k].append(v)
 
         if self.include_glider_vars:
@@ -367,13 +371,17 @@ def clean_and_invert(
     timeseries = ADCPRaw.near_glider_timeseries(adcp)
 
     try:
-        D, profile, _, inverse_tmp = ADCP.Inverse(adcp, gps, glider, weights, param, {} if save_details else None)
+        D, profile, constraints, inverse_tmp = ADCP.Inverse(
+            adcp, gps, glider, weights, param, {} if save_details else None
+        )
     except Exception:
         DEBUG_PDB_F()
         log_error(f"Problem performing the {kind} inverse calculation", "exc")
         return None
     ADCPRaw.add_speed_ttw(timeseries, D)
-    return DiveResult(adcp, D, profile, inverse_tmp, timeseries, ADCP.track_over_ground(D, glider, gps))
+    return DiveResult(
+        adcp, D, profile, inverse_tmp, timeseries, ADCP.track_over_ground(D, glider, gps), gps, constraints
+    )
 
 
 def process_realtime(

@@ -84,6 +84,12 @@ def test_extension(caplog: pytest.LogCaptureFixture, tmp_path: pathlib.Path):
     assert dsi["ad2cp_inv_glider_latitude"].shape == dsi["ad2cp_inv_glider_time"].shape
     assert "ad2cp_timeseries_ux" not in dsi.variables
     assert np.isnan(dsi["ad2cp_inv_profile_uverr"].values).all()
+    # The dive number of each glider point: the dive file's own; no GPS fixes or windows from these files
+    glider_dive = dsi["ad2cp_inv_glider_dive"].values
+    assert glider_dive.shape == dsi["ad2cp_inv_glider_time"].shape
+    assert set(np.unique(glider_dive)) == set(np.unique(dsi["ad2cp_inv_profile_dive"].values))
+    assert "ad2cp_inv_gps_x" not in dsi.variables
+    assert "ad2cp_inv_constraint_dac" not in dsi.variables
     # The fixture's dive files predate BaseADCP recording the processing settings: none in the mission file
     assert "without the processing settings" in caplog.text
     assert "ad2cp_weight_W_DAC" not in dsi.variables

@@ -36,6 +36,30 @@ from collections.abc import Sequence
 from typing import Any
 
 
+def dive_list(text: str) -> list[int]:
+    """Parses a list of dives: dive numbers and inclusive first:last ranges, comma-separated.
+
+    Args:
+        text: The list, e.g. ``"100:105,110"``.
+
+    Returns:
+        The dive numbers, in the order given.
+
+    Raises:
+        argparse.ArgumentTypeError: When an entry isn't a number or a range of them.
+    """
+    dives: list[int] = []
+    for entry in text.split(","):
+        first, _, last = entry.strip().partition(":")
+        try:
+            lo = int(first)
+            hi = int(last) if last else lo
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{entry!r} is not a dive number or a first:last range") from None
+        dives.extend(range(lo, hi + 1))
+    return dives
+
+
 class FullPathlibAction(argparse.Action):
     """argparse action converting a string (or list of strings) into absolute pathlib.Path(s)."""
 
@@ -179,6 +203,13 @@ def ADCPOptions(description: str, calling_module: str, cmdline_args: list[str] =
         ap.add_argument("ncf_filename", help="Seaglider ADCP processing output netcdf file", action=FullPathlibAction)
         ap.add_argument("--min_plot_depth", help="Minimum depth to plot", type=float, default=0.0)
         ap.add_argument("--max_plot_depth", help="Maximum depth to plot", type=float, default=1000.0)
+        ap.add_argument(
+            "--dives",
+            help="Also plot these dives one by one, as ad2cp_matlab does (velocity against time and depth, track over"
+            " ground): dive numbers and first:last ranges, comma-separated (e.g. 100:105,110)",
+            type=dive_list,
+            default=[],
+        )
 
     args = ap.parse_args(cmdline_args)
 

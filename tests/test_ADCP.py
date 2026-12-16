@@ -246,7 +246,9 @@ def test_inverse_populates_inverse_tmp_debug_dict():
     weights = ADCPConfig.Weights()
     inverse_tmp: dict = {}
     D, profile, plot_vars, returned_tmp = ADCP.Inverse(cleaned, gps, glider, weights, param, inverse_tmp)
-    assert plot_vars is None
+    # The GPS constraints (MATLAB's variables_for_plots.gps_constraints): each window's times and velocity
+    assert set(plot_vars.TL) == set(plot_vars.UVbt) == set(plot_vars.dac) and plot_vars.TL
+    assert 1 in plot_vars.dac.values()
     assert returned_tmp is inverse_tmp
     assert "d_adcp" in inverse_tmp
     assert "Av" in inverse_tmp
