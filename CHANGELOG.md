@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Follows ad2cp_matlab 2026 (tag drop-2026): a reorganisation (`ad2cp_matlab_adcp_data.m`) and lower-case
+  field names, with no change to the numbers. The MATLAB references are regenerated from it (values identical to
+  2025b's); `CompareToMat` and `tools/matlab/reference_dive.m` follow the new names and order. No change to the
+  Python processing. (2026 fails on a dive without CTD data; the Python skips such a dive, as before.)
 - Follows ad2cp_matlab 2025b (tag drop-2025b); the MATLAB references in `testdata/matlab_ref` are regenerated
   from it:
   - Realtime: the Earth-coordinate U/V are turned from magnetic to true north by the dive's

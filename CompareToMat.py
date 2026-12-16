@@ -384,11 +384,11 @@ def _raw(r: PythonDive, stage: str) -> ADCPFiles.ADCPRealtimeData:
     return adcp
 
 
-# The raw data's MATLAB names, where they differ from the Python ones
-_RAW_NAMES = {"Heading": "heading", "Pitch": "pitch", "Roll": "roll", "CellSize": "cellSize"}
+# The raw data's MATLAB names, where they differ from the Python ones (ad2cp_matlab 2026 lower-cased them)
+_RAW_NAMES = {"svel": "Svel", "range": "Range", "cellsize": "cellSize"}
 _RAW_LOAD_VARS = (
     "U", "V", "W", "Z", "Z0", "time", "TiltFactor", "TiltFactor_ad2cp", "C", "A", "Ux", "Uy", "Uz",
-    "Heading", "Pitch", "Roll", "Svel", "Range", "CellSize",
+    "heading", "pitch", "roll", "svel", "range", "cellsize",
 )  # fmt: skip
 
 
@@ -470,7 +470,7 @@ STAGE_VARS: dict[str, tuple[StageVar, ...]] = {
         _var("adcp_realtime.pitch", lambda r: r.files.pitch),
         _var("adcp_realtime.roll", lambda r: r.files.roll),
         _var("adcp_realtime.heading", lambda r: r.files.heading),
-        _var("adcp_realtime.Range", lambda r: r.files.Range),
+        _var("adcp_realtime.range", lambda r: r.files.Range),
         _var("adcp_realtime.TiltFactor", lambda r: r.files.TiltFactor),
         _var("adcp_realtime.TiltFactor_ad2cp", lambda r: r.files.TiltFactor_ad2cp),
         # Not adcp_realtime.Ux/Uy/Uz, for now: ad2cp_matlab 2025b rotates U/V by the declination before working
