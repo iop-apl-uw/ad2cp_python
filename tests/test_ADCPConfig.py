@@ -195,6 +195,18 @@ def test_merge_dict_allow_override_replaces_conflicting_leaf():
     assert ADCPConfig.MergeDict(a, b, allow_override=True) == {"a": 2}
 
 
+def test_merge_dict_nested_conflict_with_allow_override_replaces():
+    # Regression: the recursion dropped allow_override, so a nested conflict raised even when it was True
+    a = {"a": {"x": 1, "y": {"z": 1}}}
+    b = {"a": {"x": 2, "y": {"z": 3}}}
+    assert ADCPConfig.MergeDict(a, b, allow_override=True) == {"a": {"x": 2, "y": {"z": 3}}}
+
+
+def test_merge_dict_nested_conflict_raises_with_its_path():
+    with pytest.raises(Exception, match=r"Conflict at a\.y\.z"):
+        ADCPConfig.MergeDict({"a": {"y": {"z": 1}}}, {"a": {"y": {"z": 3}}})
+
+
 def test_merge_dict_conflict_raises_without_override():
     a = {"a": 1}
     b = {"a": 2}
