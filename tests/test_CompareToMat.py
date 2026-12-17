@@ -298,3 +298,29 @@ def test_processing_reports_missing_and_differing_track_fields():
 def test_realtime_time_series_missing_is_reported():
     with pytest.raises(ValueError, match="no Python time series"):
         CompareToMat._timeseries(types.SimpleNamespace(realtime_timeseries=None), raw=False)  # ty: ignore[invalid-argument-type]
+
+
+def test_python_stages_realtime_only_and_full():
+    label = "sg265_Shilshole_Jul24_d0005"
+    ref = CompareToMat.read_reference(label, "realtime_files")
+    param, weights = CompareToMat.settings_from_reference(ref)
+    result = CompareToMat.run_realtime(CompareToMat.dive_netcdf(ref), param, weights)
+    assert CompareToMat.python_stages(result) == set(CompareToMat.STAGES) - set(CompareToMat.RAW_STAGES)
+    result.D = None
+    assert "realtime_inverse" not in CompareToMat.python_stages(result)
+    CompareToMat.run_raw(result, CompareToMat.TESTDATA_DIR / "downward", 5, CompareToMat.TESTDATA_DIR, param, weights)
+    assert CompareToMat.python_stages(result) >= set(CompareToMat.RAW_STAGES)
+
+
+def test_compare_fixture_flags_stages_only_python_produced(tmp_path: pathlib.Path):
+    # Regression: MATLAB stopped at raw_nortek (e.g. it rejected the raw data) while the Python went on - the
+    # stages without a reference file counted as matching
+    label = "sg265_Shilshole_Jul24_d0005"
+    python_only = ("raw_load", "raw_clean", "raw_inverse")
+    for stage in CompareToMat.STAGES:
+        if stage not in python_only:
+            (tmp_path / f"{label}_{stage}.mat").symlink_to(CompareToMat.REF_DIR / f"{label}_{stage}.mat")
+    report = CompareToMat.compare_fixture(label, tmp_path)
+    for stage in python_only:
+        assert [(m.name, m.reason) for m in report[stage]] == [(stage, "Python produced it; MATLAB didn't")]
+    assert all(not report[stage] for stage in CompareToMat.STAGES if stage not in python_only)

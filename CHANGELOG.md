@@ -159,6 +159,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- CompareToMat reports a stage only the Python produced - a raw load, clean or inverse where MATLAB stopped
+  before it - as a mismatch. Before, only the stages MATLAB wrote were compared, so these counted as matching.
 - BaseADCPMission keeps a dive whose data ends at its deepest point (no up cast) in the mission file, as SGADCP
   does; it dropped it. The check dated from before `ADCPUtils.bindata` handled a single point.
 - Raw processing: the beam-to-glider and glider-to-Earth rotations gave a slightly different last bit on

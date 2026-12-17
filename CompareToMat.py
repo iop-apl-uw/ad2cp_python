@@ -684,6 +684,31 @@ def _compare_processing(ref: dict[str, Any], result: PythonDive) -> list[Mismatc
     return mismatches
 
 
+def python_stages(result: PythonDive) -> set[str]:
+    """The stages the Python processing reached, by STAGES' names.
+
+    The realtime load and clean always run (run_realtime raises when they can't), and so does the processing
+    stage's track comparison (which checks each side's track itself).
+
+    Args:
+        result: The Python processing's state.
+
+    Returns:
+        The stages reached.
+    """
+    reached = {"realtime_files", "realtime_clean", PROCESSING_STAGE}
+    for stage, produced in (
+        ("realtime_inverse", result.D is not None),
+        ("raw_nortek", bool(result.raw_files)),
+        ("raw_load", result.raw_load is not None),
+        ("raw_clean", result.raw_clean is not None),
+        ("raw_inverse", result.raw_D is not None),
+    ):
+        if produced:
+            reached.add(stage)
+    return reached
+
+
 def compare_stage(ref: dict[str, Any], result: PythonDive, stage: str) -> list[Mismatch]:
     """Compares one stage's variables.
 
@@ -729,7 +754,8 @@ def compare_fixture(
         testdata_dir: The testdata directory holding the fixture's input files.
 
     Returns:
-        For each stage that has a reference file, the variables that differ.
+        For each stage either side produced, the variables that differ. A stage only the Python produced (MATLAB
+        stopped before it) is one mismatch; one only MATLAB produced is reported by compare_stage.
     """
     files_ref = read_reference(fixture, "realtime_files", ref_dir)
     param, weights = settings_from_reference(files_ref)
@@ -737,10 +763,13 @@ def compare_fixture(
     raw_dir = testdata_dir / mat_value(files_ref["ref_info"]["input_dir"])
     run_raw(result, raw_dir, int(mat_value(files_ref["glider"]["dive"])), testdata_dir, param, weights)
     report = {}
+    reached = python_stages(result)
     for stage in STAGES:
         if (ref_dir / f"{fixture}_{stage}.mat").exists():
             ref = files_ref if stage == "realtime_files" else read_reference(fixture, stage, ref_dir)
             report[stage] = compare_stage(ref, result, stage)
+        elif stage in reached:
+            report[stage] = [Mismatch(stage, "Python produced it; MATLAB didn't")]
     return report
 
 
