@@ -56,12 +56,14 @@ def _write(tmp_path: pathlib.Path, data: np.ndarray | bytes) -> pathlib.Path:
 
 
 def _fix_header_checksum(data: np.ndarray, i: int) -> None:
-    data[i + 8] = (ADCPRaw.HEADER_CHECKSUM_SEED + sum(int(data[i + k]) for k in (0, 2, 4, 6))) % 256
+    words = sum(int(data[i + k]) + 256 * int(data[i + k + 1]) for k in (0, 2, 4, 6))
+    checksum = (ADCPRaw.HEADER_CHECKSUM_SEED + words) % 65536
+    data[i + 8 : i + 10] = np.frombuffer(checksum.to_bytes(2, "little"), np.uint8)
 
 
 def _config_record(text: bytes = b"GETXFAVG,ROWS=3,COLS=3\r\n") -> bytes:
     payload = bytes([ADCPRaw.FAMILY]) + text
-    header = bytearray([ADCPRaw.SYNC, ADCPRaw.HEADER_SIZE, ADCPRaw.ID_TEXT, ADCPRaw.FAMILY])
+    header = bytearray([ADCPRaw.SYNC, ADCPRaw.HEADER_SIZE, 0xA0, ADCPRaw.FAMILY])  # a text record
     header += len(payload).to_bytes(2, "little") + b"\0\0\0\0"
     rec = np.frombuffer(bytes(header) + payload, dtype=np.uint8).copy()
     _fix_header_checksum(rec, 0)
@@ -89,6 +91,18 @@ def test_read_nortek_bad_header_checksum_drops_the_record(tmp_path: pathlib.Path
     assert "bad header checksum" in capsys.readouterr().err
 
 
+def test_read_nortek_header_checksum_high_byte_is_checked(tmp_path: pathlib.Path):
+    # The whole 16-bit checksum counts, not only its low byte
+    data = _bytes()
+    data[_starts(data)[4] + 9] ^= 0x01
+    (avg,) = ADCPRaw.read_nortek(_write(tmp_path, data))
+    assert avg.time.size == 8
+
+
+def test_read_nortek_sync_bytes_only_returns_empty(tmp_path: pathlib.Path):
+    assert ADCPRaw.read_nortek(_write(tmp_path, bytes([ADCPRaw.SYNC] * 20000))) == []
+
+
 def test_read_nortek_record_cut_off_at_the_end_is_dropped(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]):
     data = _bytes()
     # The file has a few bytes after its last record: cut into the record itself
@@ -112,22 +126,21 @@ def test_read_nortek_varying_cell_size_and_blanking_use_the_median(
     assert "Cell size varies" in err and "Blanking distance varies" in err
 
 
-def test_read_nortek_echo_records_take_the_full_cell_count(tmp_path: pathlib.Path):
+def test_read_nortek_echo_sounder_ensembles_are_not_read(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]):
     data = _bytes()
     for i in _starts(data):
         data[i + ADCPRaw.HEADER_SIZE + 3] |= 1 << 3  # the Echo sounder flag
-    (avg,) = ADCPRaw.read_nortek(_write(tmp_path, data))
-    assert avg.NCells == int(data[_starts(data)[0] + 40]) + 256 * int(data[_starts(data)[0] + 41])
-    assert avg.NBeams == 0
-    assert avg.CY.size == 0
+    assert ADCPRaw.read_nortek(_write(tmp_path, data)) == []
+    assert "echo sounder" in capsys.readouterr().err
 
 
-def test_read_nortek_alternate_plan_is_returned_separately(tmp_path: pathlib.Path):
+def test_read_nortek_alternate_plan_is_skipped(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]):
     data = _bytes()
     for i in _starts(data)[6:]:
         data[i + ADCPRaw.HEADER_SIZE + 70] |= 1
-    first, second = ADCPRaw.read_nortek(_write(tmp_path, data))
-    assert (first.time.size, second.time.size) == (6, 4)
+    (avg,) = ADCPRaw.read_nortek(_write(tmp_path, data))
+    assert avg.time.size == 6
+    assert "4 ensemble(s) of the alternate plan" in capsys.readouterr().err
 
 
 def test_read_nortek_odd_sized_ensemble_is_dropped(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]):
@@ -156,18 +169,13 @@ def test_read_nortek_only_odd_sizes_left_returns_nothing(tmp_path: pathlib.Path)
     assert ADCPRaw.read_nortek(_write(tmp_path, two)) == []
 
 
-def test_read_nortek_a_configuration_record_starts_a_new_chunk(tmp_path: pathlib.Path):
+def test_read_nortek_whole_configuration_records_are_skipped(tmp_path: pathlib.Path):
+    # A configuration that isn't cut short doesn't split the file (Nortek_to_mat_quiet.m made chunks of it)
     data = _bytes()
     cut = int(_starts(data)[4])
-    # Two configurations in a row make one break, not two
     split = bytes(data[:cut]) + _config_record() + _config_record() + bytes(data[cut:])
-    first, second = ADCPRaw.read_nortek(_write(tmp_path, split))
-    assert (first.time.size, second.time.size) == (4, 6)
-
-
-def test_chunks_merges_configurations_without_data_between():
-    ids = np.array([0xFF, 0xFF, 0x16, 0x16, 0xFF, 0x16], dtype=np.uint8)
-    assert ADCPRaw._chunks(ids) == [(0, 4), (4, 6)]
+    (avg,) = ADCPRaw.read_nortek(_write(tmp_path, split))
+    assert avg.time.size == 10
 
 
 def test_datenum_rolls_months_and_days_over_as_matlab():
@@ -192,7 +200,7 @@ def test_dive_files_sorted_by_half(tmp_path: pathlib.Path):
     assert ADCPRaw.dive_files(tmp_path, 7) == []
 
 
-def test_read_nortek_chunk_without_average_records_is_skipped(tmp_path: pathlib.Path):
+def test_read_nortek_configuration_after_the_data_is_skipped(tmp_path: pathlib.Path):
     data = _bytes()
     end = int(_starts(data)[-1]) + 266
     (avg,) = ADCPRaw.read_nortek(_write(tmp_path, bytes(data[:end]) + _config_record()))

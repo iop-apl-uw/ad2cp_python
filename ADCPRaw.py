@@ -29,7 +29,7 @@
 
 """ADCPRaw.py - Post-mission processing of the raw AD2CP files (scicon ``ad2cp.dao``), ported from ad2cp_matlab.
 
-The functions follow ad2cp_matlab's ``Nortek_to_mat_quiet.m`` (the file reader), ``Nortek_Rotate_LR.m`` (beam to
+The functions follow ad2cp_matlab's ``ad2cp_matlab_read_dao.m`` (the file reader), ``Nortek_Rotate_LR.m`` (beam to
 glider to Earth) and ``ad2cp_matlab_load_raw.m`` (one dive's files, ready for ``ADCP.CleanADCP``).
 """
 
@@ -56,11 +56,8 @@ SYNC = 0xA5
 HEADER_SIZE = 10
 FAMILY = 0x10
 ID_AVERAGE = 0x16
-ID_TEXT = 0xA0
-# A Text record whose first byte is 0x10 is the instrument configuration; Nortek_to_mat gives it this made-up ID
-ID_CONFIG = 0xFF
-# Header checksum: the low byte of Nortek's 0xB58C seed plus the header's even bytes
-HEADER_CHECKSUM_SEED = 140
+# Header checksum: 0xB58C plus the header's first four 16-bit words, in 16 bits
+HEADER_CHECKSUM_SEED = 0xB58C
 # MATLAB datenum of 1970-01-01
 DATENUM_1970 = 719529.0
 
@@ -81,7 +78,7 @@ AD2CP_DESIGN_PITCH = 17.4
 
 @dataclass
 class NortekAverage(ExtendedDataClass.ExtendedDataClass):
-    """One chunk's Average ensembles, as ``Nortek_to_mat_quiet.m`` returns them (MATLAB's field names).
+    """A file's Average ensembles, as ``ad2cp_matlab_read_dao.m`` returns them (MATLAB's field names).
 
     Per-cell arrays are cells x ensembles (x beams); per-ensemble ones have one value for each ensemble.
     """
@@ -172,9 +169,9 @@ def _datenum(fields: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
 def _record_starts(data: npt.NDArray[np.uint8]) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
     """Finds the records of an AD2CP file: their start offsets and sizes (header included).
 
-    As ``Nortek_to_mat_quiet.m``: sync bytes with the header size and family bytes, the header checksum's low
-    byte, then drops records whose size doesn't reach the next record (a spurious sync byte, or a record cut short
-    - the scicon's copy of the configuration always is) and a record running past the end of the file.
+    As ``ad2cp_matlab_read_dao.m``: sync bytes with the header size and family bytes, and the header checksum;
+    then drops records whose size doesn't reach the next record (a spurious sync byte, or a record cut short - the
+    scicon's copy of the configuration always is) and a record running past the end of the file.
 
     Args:
         data: The file's bytes.
@@ -183,11 +180,11 @@ def _record_starts(data: npt.NDArray[np.uint8]) -> tuple[npt.NDArray[np.int64], 
         The records' start offsets and sizes.
     """
     ii = np.nonzero(data == SYNC)[0].astype(np.int64)
-    # Room for the header and the first data byte (MATLAB drops only the last sync byte this close to the end)
+    # Room for the header and the first data byte
     ii = ii[ii < data.size - HEADER_SIZE]
     ii = ii[(data[ii + 1] == HEADER_SIZE) & (data[ii + 3] == FAMILY)]
-    checksum = (HEADER_CHECKSUM_SEED + data[ii].astype(np.int64) + data[ii + 2] + data[ii + 4] + data[ii + 6]) % 256
-    bad = checksum != data[ii + 8]
+    words = _u16(data, ii).astype(np.int64) + _u16(data, ii + 2) + _u16(data, ii + 4) + _u16(data, ii + 6)
+    bad = (HEADER_CHECKSUM_SEED + words) % 65536 != _u16(data, ii + 8)
     if np.any(bad):
         log_warning(f"{np.count_nonzero(bad)} bad header checksum(s)")
         ii = ii[~bad]
@@ -203,24 +200,8 @@ def _record_starts(data: npt.NDArray[np.uint8]) -> tuple[npt.NDArray[np.int64], 
     return ii, sz
 
 
-def _chunks(record_id: npt.NDArray[np.uint8]) -> list[tuple[int, int]]:
-    """Splits the records at each configuration record, as ``Nortek_to_mat_quiet.m`` (merging empty chunks).
-
-    Args:
-        record_id: Each record's ID (``ID_CONFIG`` for a configuration).
-
-    Returns:
-        Each chunk's first and last-plus-one record index.
-    """
-    starts = np.unique(np.concatenate(([0], np.nonzero(record_id == ID_CONFIG)[0])))
-    # A configuration right after another starts no new chunk
-    keep = np.unique(np.concatenate(([0], np.nonzero(np.diff(starts) > 1)[0] + 1)))
-    starts = np.unique(np.concatenate(([0], starts[keep], [record_id.size])))
-    return [(int(a), int(b)) for a, b in zip(starts[:-1], starts[1:], strict=True)]
-
-
 def _decode_average(data: npt.NDArray[np.uint8], iii: npt.NDArray[np.int64], rec_size: int) -> NortekAverage:
-    """Decodes one chunk's Average records (AD2CP data record format, as ``Nortek_to_mat_quiet.m``).
+    """Decodes a file's Average records (AD2CP data record format, as ``ad2cp_matlab_read_dao.m``).
 
     Args:
         data: The file's bytes.
@@ -237,7 +218,6 @@ def _decode_average(data: npt.NDArray[np.uint8], iii: npt.NDArray[np.int64], rec
     has_vel = bool(cfg[0] & (1 << 5))
     has_amp = bool(cfg[0] & (1 << 6))
     has_cor = bool(cfg[0] & (1 << 7))
-    has_echo = bool(data[h[0] + 3] & (1 << 3))
 
     # Time: year since 1900, month from 0, day, hour, minute, second, then hundreds of microseconds
     t = np.stack([data[h + 8 + k].astype(np.float64) for k in range(6)], axis=1)
@@ -255,12 +235,9 @@ def _decode_average(data: npt.NDArray[np.uint8], iii: npt.NDArray[np.int64], rec
     d.Pitch = _scaled(_i16(data, h + 26), 0.01)
     d.Roll = _scaled(_i16(data, h + 28), 0.01)
 
-    if not has_echo:
-        d.NCells = int(_u16(data, h[:1] + 30)[0]) % 1024
-        d.CY = np.unique((data[h + 31] & 12) // 4 + 1).astype(np.uint8)
-        d.NBeams = int(data[h[0] + 31] & 240) // 16
-    else:
-        d.NCells = int(_u16(data, h[:1] + 30)[0])
+    d.NCells = int(_u16(data, h[:1] + 30)[0]) % 1024
+    d.CY = np.unique((data[h + 31] & 12) // 4 + 1).astype(np.uint8)
+    d.NBeams = int(data[h[0] + 31] & 240) // 16
 
     cell_size = np.unique(_u16(data, h + 32))
     if cell_size.size > 1:
@@ -271,8 +248,7 @@ def _decode_average(data: npt.NDArray[np.uint8], iii: npt.NDArray[np.int64], rec
     if blanking.size > 1:
         log_warning("Blanking distance varies - using the median")
         blanking = np.median(_u16(data, h + 34))
-    # cm for the regular ensembles, mm for Echo
-    d.BlankingDistance = _scaled(np.asarray(blanking).ravel()[:1], 1e-3 if has_echo else 1e-2)[0]
+    d.BlankingDistance = _scaled(np.asarray(blanking).ravel()[:1], 1e-2)[0]  # given in cm
     d.NominalCorr = np.unique(data[h + 36])
     d.Battery = _u16(data, h + 38)
     d.Magnetometer = np.stack([_i16(data, h + 40 + 2 * k) for k in range(3)])
@@ -330,47 +306,37 @@ def dive_files(raw_dir: pathlib.Path, dive: int) -> list[pathlib.Path]:
 
 
 def read_nortek(filename: pathlib.Path) -> list[NortekAverage]:
-    """Reads an AD2CP file's Average ensembles, as ``Nortek_to_mat_quiet.m`` (``N{k}.Average``).
+    """Reads an AD2CP file's Average ensembles, as ``ad2cp_matlab_read_dao.m`` (``N{1}.Average``).
 
-    The file splits into chunks at each configuration record, and each chunk into the two measurement plans when
-    the alternate plan is in use; each part's ensembles are returned separately, in MATLAB's order (chunk, then
-    plan). Burst, Echo and Text records are skipped - the raw processing uses only the Average ones.
+    The scicon files hold Average records, sometimes Burst records, and a copy of the instrument configuration that
+    is always cut short. Only the Average records are read; the others are skipped, and so are ensembles of the
+    alternate measurement plan (which the gliders don't use) and echo sounder ensembles.
 
     Args:
         filename: The AD2CP file (a scicon ``ad2cp.dao``).
 
     Returns:
-        One ``NortekAverage`` per chunk and plan that has Average ensembles; empty when the file has none.
+        The file's Average ensembles, as a list of one; empty when the file has none.
     """
     data = np.fromfile(filename, dtype=np.uint8)
     ii, sz = _record_starts(data)
-    if ii.size == 0:
+    ix = np.nonzero(data[ii + 2] == ID_AVERAGE)[0]
+    # The alternate-plan flag: bit 0 of the status' third byte (data offset 70)
+    alt = (data[ii[ix] + HEADER_SIZE + 70] & 1) == 1
+    if np.any(alt):
+        log_warning(f"{filename}: ignoring {np.count_nonzero(alt)} ensemble(s) of the alternate plan")
+        ix = ix[~alt]
+    # The record size can't change within a file: drop the odd ones out
+    if np.unique(sz[ix]).size > 1:
+        odd = sz[ix] != np.median(sz[ix])
+        log_warning(f"{filename}: the ensemble size changes - ignoring {np.count_nonzero(odd)} outlier(s)")
+        ix = ix[~odd]
+    if ix.size == 0:
         return []
-    record_id = data[ii + 2].copy()
-    record_id[(record_id == ID_TEXT) & (data[ii + HEADER_SIZE] == FAMILY)] = ID_CONFIG
-
-    # The alternate-plan flag: bit 0 of the status' third byte (data offset 70), for the data records
-    plan = np.zeros(ii.size, dtype=np.uint8)
-    non_text = record_id < ID_TEXT
-    plan[non_text] = data[ii[non_text] + HEADER_SIZE + 70] & 1
-    n_plans = 2 if np.any(plan > 0) else 1
-
-    out = []
-    for first, end in _chunks(record_id):
-        for p in range(n_plans):
-            ix = np.nonzero((record_id == ID_AVERAGE) & (plan == p))[0]
-            ix = ix[(ix >= first) & (ix < end)]
-            if ix.size == 0:
-                continue
-            # The record size can't change within a chunk: drop the odd ones out
-            if np.unique(sz[ix]).size > 1:
-                odd = sz[ix] != np.median(sz[ix])
-                log_warning(f"{filename}: the ensemble size changes - ignoring {np.count_nonzero(odd)} outlier(s)")
-                ix = ix[~odd]
-                if ix.size == 0:
-                    continue
-            out.append(_decode_average(data, ii[ix], int(sz[ix[0]])))
-    return out
+    if data[ii[ix[0]] + HEADER_SIZE + 3] & (1 << 3):
+        log_warning(f"{filename}: echo sounder ensembles - not read")
+        return []
+    return [_decode_average(data, ii[ix], int(sz[ix[0]]))]
 
 
 def _fma_f32(

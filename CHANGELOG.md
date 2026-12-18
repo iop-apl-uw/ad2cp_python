@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The raw file reader (`ADCPRaw.read_nortek`) follows ad2cp_matlab's new `ad2cp_matlab_read_dao.m`, which
+  replaces `Nortek_to_mat_quiet.m`: it reads the Average records only, as one set per file. A whole configuration
+  record no longer splits the file, and alternate-plan and echo sounder ensembles are skipped with a warning (the
+  scicon files have none). The header checksum is checked in full (16 bits), not only its low byte. The output
+  is unchanged on all 14,240 raw files in the Seaglider_ADCP archive.
 - The realtime mission files from the two paths - the basestation's `<mission>_adcp_profile_timeseries.nc`
   (BaseADCP, then BaseADCPMission) and SGADCP's `<mission>-adcp-realtime.nc` - carry the same variables, with the
   same values. Every writer takes them from one list (`ADCPMissionVars`), and a test runs both paths and compares
