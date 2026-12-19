@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ReadMe brought up to date and reorganized: raw processing, configuration, output files and variables, plots,
+  basestation installation and options, and the comparison with MATLAB. `pyproject.toml` names it correctly
+  (`ReadMe.md`).
 - The raw file reader (`ADCPRaw.read_nortek`) follows ad2cp_matlab's new `ad2cp_matlab_read_dao.m`, which
   replaces `Nortek_to_mat_quiet.m`: it reads the Average records only, as one set per file. A whole configuration
   record no longer splits the file, and alternate-plan and echo sounder ensembles are skipped with a warning (the
